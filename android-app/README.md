@@ -24,6 +24,8 @@ This APK bundles the existing Muso interface and Flask library logic in the app 
 
 ## Install / compatibility
 
+**Install now:** the signed debug APK installs as **Muso Preview** (`app.muso.player.preview`) alongside the release app. It has the same music features and its own library. To copy music from an existing Muso installation, save a backup in that app and import the ZIP in Preview's **Transfer & backup** screen. Preview does not need the original release signing backup. CI debug signing is for temporary testing; retain your music backups before switching builds.
+
 Android 8 or newer on **64-bit ARM phones** (plus x86_64 emulators), with a current Android System WebView. Install the signed release APK supplied with this work. If Android reports an incompatible existing package, the old debug preview has a different signing certificate; Android will not install one certificate over another. Export any app-owned data before removing an existing version. The older 0.1 preview only read phone music and never owned those audio files.
 
 ## Bring your Termux library over
