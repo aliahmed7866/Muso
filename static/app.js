@@ -1827,6 +1827,23 @@ function resumeAfterReload() {
 
 if (native) {
   $('install').hidden = true;
+  native.handleBack = () => {
+    if (dialog.open) { dialog.close(); return true; }
+    if (selecting) { selecting = false; selected.clear(); }
+    else if (filter) filter = '';
+    else if (view === 'library' && browseGroup) browseGroup = '';
+    else if (view === 'library' && browseBy !== 'songs') browseBy = 'songs';
+    else if (view === 'library' && activeMix) activeMix = '';
+    else {
+      if (view === 'library') return false; // Android may background the task at the library root.
+      const parent = playlists.some(playlist => playlist.id === view) ? 'playlists'
+        : view === 'finds' ? 'discover' : 'library';
+      navigate(parent);
+      return true;
+    }
+    render();
+    return true;
+  };
   window.addEventListener('muso-native-error', event => toast(event.detail));
   native.onState = state => {
     const previousCurrent = current, previousQueue = JSON.stringify(queue);

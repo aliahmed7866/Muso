@@ -65,6 +65,35 @@ async function until(predicate) {
     await until(() => d.querySelectorAll('.track').length === 4);
     assert.equal(d.getElementById('install').hidden,true);
     const click = async text => { const el=[...d.querySelectorAll('button')].find(b=>(b.getAttribute('aria-label')||b.textContent)===text);assert.ok(el,text);el.click();await wait(30);};
+    const back = (handled = true) => assert.equal(w.MusoAndroid.handleBack(), handled);
+    const heading = () => d.getElementById('heading').textContent;
+    const opsBeforeBack = calls.filter(c => c.op && c.op !== 'state').length;
+    await click('Playlists');
+    d.querySelector('.playlist-card').click(); await until(() => heading() === 'Sample playlist');
+    const search = d.querySelector('[aria-label="Filter songs"]');
+    search.value = 'Amber'; search.dispatchEvent(new w.Event('input'));
+    await click('Select songs');
+    d.querySelector('[aria-label="Select Amber"]').click();
+    await click('Add music');
+    back(); assert.equal(d.getElementById('dialog').open, false);
+    assert.equal(d.querySelector('[aria-label="Select Amber"]').checked, true);
+    back(); assert.equal(d.querySelector('[aria-label="Select Amber"]'), null);
+    assert.equal(d.querySelector('[aria-label="Filter songs"]').value, 'Amber');
+    back(); assert.equal(d.querySelector('[aria-label="Filter songs"]').value, '');
+    assert.equal(heading(), 'Sample playlist');
+    back(); assert.equal(heading(), 'Your playlists.');
+    back(); assert.equal(heading(), 'Your rotation.');
+    await click('Your favourites'); await click('Artists');
+    const artists = d.querySelector('[aria-label="Choose artist"]');
+    artists.selectedIndex = 1; artists.dispatchEvent(new w.Event('change'));
+    back(); assert.equal(d.querySelector('[aria-label="Choose artist"]').value, '');
+    back(); assert.equal(d.querySelector('[aria-label="Choose artist"]'), null);
+    back(); assert.equal(heading(), 'Your rotation.');
+    await click('Discover'); await click('View Daily Finds');
+    back(); assert.equal(heading(), 'Find your next.');
+    back(); assert.equal(heading(), 'Your rotation.');
+    back(false); // Only the root falls through to Android's background action.
+    assert.equal(calls.filter(c => c.op && c.op !== 'state').length, opsBeforeBack);
     w.testQueue(['0','1']);
     await until(() => state.ids.length === 2);
     assert.equal(state.playing,false,'Queuing does not autoplay');
@@ -73,6 +102,12 @@ async function until(predicate) {
     assert.equal(state.ids.length-state.index,4);
     const initialIndex=state.index;
     const playing=state.current;
+    const playingQueue = [...state.ids];
+    await click('Liked songs'); await click('Open Now Playing');
+    back(); assert.equal(heading(), 'Liked songs');
+    back(); assert.equal(heading(), 'Your rotation.');
+    assert.equal(state.playing, true); assert.equal(state.current, playing);
+    assert.deepEqual(state.ids, playingQueue);
     d.getElementById('play').click();await until(()=>!state.playing);
     d.getElementById('play').click();await until(()=>state.playing);
     await click('Refresh');assert.equal(state.current,playing);assert.equal(state.playing,true);
@@ -107,7 +142,7 @@ async function until(predicate) {
     await until(()=>d.querySelector('.transfer-live').textContent.includes('Retry import safely'));
     await click('Retry import safely');
     assert.equal(d.querySelector('.transfer-live progress').value,1);
-    console.log('PASS: transfer preview, explicit start, progress, reconnect, results and retry; native bridge, full library, controls, queue, background state reconciliation, no web audio, refresh preservation');
+    console.log('PASS: Android Back, library hierarchy and playback preservation; transfer preview, explicit start, progress, reconnect, results and retry; native bridge, full library, controls, queue, background state reconciliation, no web audio, refresh preservation');
   } catch (error) {console.error(logs);throw error;}
   finally {dom?.window.close();server.kill('SIGTERM');}
 })().catch(error=>{console.error(error);process.exitCode=1;});

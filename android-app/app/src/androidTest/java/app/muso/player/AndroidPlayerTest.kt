@@ -101,6 +101,19 @@ class AndroidPlayerTest {
                 } catch (_: Throwable) { false }
             }
             screenshot("library", scenario)
+            fun expectHeading(title: String) = waitFor {
+                try {
+                    onWebView().withElement(findElement(Locator.ID, "heading")).check(webMatches(getText(), containsString(title)))
+                    true
+                } catch (_: Throwable) { false }
+            }
+            onWebView().withElement(findElement(Locator.CSS_SELECTOR, "[data-view='playlists']")).perform(webClick())
+            onWebView().withElement(findElement(Locator.CSS_SELECTOR, ".playlist-card[aria-label='Android test']")).perform(webClick())
+            expectHeading("Android test")
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            expectHeading("Your playlists.")
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            expectHeading("Your rotation.")
             val future = main { MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java))).buildAsync() }
             val controller = future.get(30, TimeUnit.SECONDS)
             fun command(request: JSONObject): JSONObject {

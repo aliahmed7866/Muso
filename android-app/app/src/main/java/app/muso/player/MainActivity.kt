@@ -169,9 +169,8 @@ class MainActivity : ComponentActivity() {
         }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                web.evaluateJavascript("Boolean(document.querySelector('dialog[open]'))") { open ->
-                    if (open == "true") web.evaluateJavascript("document.querySelector('dialog[open]').close()", null)
-                    else moveTaskToBack(true)
+                web.evaluateJavascript("window.MusoAndroid?.handleBack?.() === true") { handled ->
+                    if (handled != "true" && !destroyed) moveTaskToBack(true)
                 }
             }
         })

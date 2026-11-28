@@ -7,6 +7,7 @@ This APK bundles the existing Muso interface and Flask library logic in the app 
 - The original Library, Discover, Playlists, Liked songs, Recap, Imports and Now Playing screens.
 - Android's document picker imports multiple audio files into the app's private storage without re-encoding. No broad storage permission.
 - Duplicate-aware imports, playlist editing, search, queue editing, shuffle, repeat, seek, and playback state recovery. A process restart restores paused; it never silently autoplays.
+- Android Back closes the current sheet, exits selection or filters, and returns from a playlist to Playlists. At the library root, Back puts Muso in the background so you can keep listening.
 - Native volume and pitch-preserving speed. Device-supported Android equalizer with three UI bands and gain headroom.
 - Bundled yt-dlp and EJS with an Android isolated JavaScript engine, rather than subprocesses requiring Node/FFmpeg/Termux. Audio-only streams are retained without transcoding. Spotify links identify songs for a recording match, not Spotify audio downloads.
 - Receiving shared song links opens the import form for review.
