@@ -21,10 +21,16 @@ android {
         targetSdk = 35
         versionCode = 6
         versionName = "0.5.0"
+        manifestPlaceholders["musoAppLabel"] = "Muso"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { buildConfig = true }
+    buildTypes.getByName("debug") {
+        applicationIdSuffix = ".preview"
+        versionNameSuffix = "-preview"
+        manifestPlaceholders["musoAppLabel"] = "Muso Preview"
+    }
     sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/assets"))
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
