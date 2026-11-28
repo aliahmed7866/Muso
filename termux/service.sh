@@ -19,14 +19,8 @@ managed() {
   }
 }
 start_daemon() {
-  # "start" is safe when already running. "restart" would interrupt other apps.
-  service-daemon start 8>&- >/dev/null 2>&1 || true
-  for ((i=0; i<60; i++)); do
-    if sv status "$service" >/dev/null 2>&1; then return; fi
-    sleep .25
-  done
-  printf 'Termux service manager is not ready. Reopen Termux and run ~/bin/muso status.\n' >&2
-  return 1
+  source "$repo/termux/service-control.sh"
+  ensure_supervisor "$service"
 }
 start_service() {
   managed
@@ -53,6 +47,10 @@ install_service() {
     pkg install -y termux-services
   fi
   mkdir -p "$service" "$MUSO_DATA_DIR" "$HOME/.termux/boot" "$PREFIX/etc/profile.d"
+  exec 8>"$service/.power.lock"
+  flock -w 30 8
+  local paused=0
+  [[ ! -f "$service/.muso-managed" || ! -e "$service/down" ]] || paused=1
   # Keep the service down while its files are replaced.
   touch "$service/down" "$service/.muso-managed"
   if sv status "$service" >/dev/null 2>&1; then sv -w 12 down "$service"; fi
@@ -65,6 +63,7 @@ install_service() {
   source "$config"
   {
     printf '#!%s/bin/bash\n' "$PREFIX"
+    printf '[ ! -e %q ] || { sv down %q; exit 0; }\n' "$service/down" "$service"
     printf 'export MUSO_DATA_DIR=%q MUSO_PORT=%q\n' "$MUSO_DATA_DIR" "$MUSO_PORT"
     printf 'cd %q || exit 1\n' "$repo"
     printf 'command -v termux-wake-lock >/dev/null && termux-wake-lock >/dev/null 2>&1 || true\n'
@@ -87,7 +86,12 @@ install_service() {
   done
   # Stop only this checkout's historical nohup launches, then let runit own it.
   "$repo/.venv/bin/python" "$repo/termux/supervise.py" stop
+  if [[ "$paused" == 1 ]]; then
+    printf 'Muso service updated. It remains off.\n'
+    return 0
+  fi
   start_service
+  flock -u 8
   "$PREFIX/bin/bash" "$repo/termux/muso" start
   printf 'Automatic recovery enabled. Opening Termux now starts Muso without a command.\n'
   printf 'For phone reboot startup, install Termux:Boot from the same source as Termux and open it once.\n'

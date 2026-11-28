@@ -78,6 +78,7 @@ ThreadingHTTPServer(('127.0.0.1', int(os.environ['MUSO_PORT'])), Handler).serve_
         other.mkdir(parents=True)
         self.write_executable(other / 'run', '#!/bin/sh\nexec sleep 3600\n')
         self.other = other
+        subprocess.run([str(self.bin / 'service-daemon'), 'start'], env=self.env, check=True)
         hooks = self.home / '.termux/boot'
         hooks.mkdir(parents=True)
         (hooks / 'akhlaq').write_text('user owned boot hook\n')
@@ -139,6 +140,8 @@ ThreadingHTTPServer(('127.0.0.1', int(os.environ['MUSO_PORT'])), Handler).serve_
         self.assertEqual((self.home / '.termux/boot/akhlaq').read_text(), 'user owned boot hook\n')
         self.command('stop')
         self.assertIsNone(self.health())
+        self.command('install')
+        self.assertIsNone(self.health(), 'Reinstall must preserve Off')
         self.command('auto')
         time.sleep(.3)
         self.assertIsNone(self.health(), 'Explicit stop must survive startup hooks')
