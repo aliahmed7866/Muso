@@ -258,9 +258,16 @@ class PlaybackService : MediaSessionService() {
         try {
             val saved = JSONObject(prefs.getString("state", "{}") ?: "{}")
             sound = saved.optJSONObject("sound") ?: JSONObject()
-            val items = parseItems(saved.optJSONArray("items") ?: JSONArray())
-            val index = saved.optInt("index", -1).takeIf { it in items.indices && items[it].mediaId == saved.optString("current") }
-                ?: items.indexOfFirst { it.mediaId == saved.optString("current") }
+            val savedItems = saved.optJSONArray("items") ?: JSONArray()
+            val items = parseItems(savedItems)
+            val current = saved.optString("current")
+            val savedIndex = saved.optInt("index", -1)
+            // Missing files can shift indexes. Count this song's occurrence in
+            // the original timeline so a repeated entry still restores correctly.
+            val occurrence = if (savedIndex in 0 until savedItems.length() && savedItems.getJSONObject(savedIndex).optString("id") == current)
+                (0..savedIndex).count { savedItems.getJSONObject(it).optString("id") == current } else 1
+            val index = items.withIndex().filter { it.value.mediaId == current }.getOrNull(occurrence - 1)?.index
+                ?: items.indexOfFirst { it.mediaId == current }
             if (index >= 0) {
                 player.setMediaItems(items, index, (saved.optDouble("position", 0.0) * 1000).toLong().coerceAtLeast(0))
                 player.prepare() // Never autoplay after process death or a force stop.

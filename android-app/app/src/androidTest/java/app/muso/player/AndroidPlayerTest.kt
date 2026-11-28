@@ -291,12 +291,15 @@ class AndroidPlayerTest {
             fun serviceRunning() = context.getSystemService(android.app.ActivityManager::class.java).getRunningServices(Int.MAX_VALUE)
                 .any { it.service.className == PlaybackService::class.java.name }
             waitFor { !serviceRunning() }
+            // A different queued file disappeared while the service was stopped.
+            File(items.getJSONObject(0).getString("path")).delete()
             val restoredFuture = main { MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java))).buildAsync() }
             val restoredController = restoredFuture.get(30, TimeUnit.SECONDS)
             try {
                 val response = main { restoredController.sendCustomCommand(SessionCommand(PlaybackService.COMMAND, Bundle.EMPTY), Bundle().apply { putString("json", "{\"op\":\"state\"}") }) }.get(15, TimeUnit.SECONDS)
                 val resumed = JSONObject(response.extras.getString("json")!!)
-                assertEquals(2, resumed.getInt("index"))
+                assertEquals(1, resumed.getInt("index"))
+                assertEquals(2, resumed.getJSONArray("ids").length())
                 assertEquals(id2, resumed.getString("current"))
                 assertTrue(resumed.getDouble("position") >= 7)
                 assertFalse(resumed.getBoolean("playing"))
