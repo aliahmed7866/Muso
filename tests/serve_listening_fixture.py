@@ -41,6 +41,12 @@ with tempfile.TemporaryDirectory(prefix="muso-listening-test-") as root:
                 (id,title,artist,album,duration,filename,source,liked,plays,last_played,created)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                 (str(i), title, "Artist " + str(i), "Test Album", 120, filename, "local", liked, plays, last_played, created))
+        extra = int(os.environ.get('MUSO_TEST_EXTRA_TRACKS', '0'))
+        for i in range(extra):
+            title = ('Focus song ' if i < 520 else 'Archive song ') + str(i).zfill(5)
+            if i == extra - 1: title = 'Beyoncé Café'
+            db.execute("""INSERT INTO tracks (id,title,artist,album,duration,filename,source,created)
+                VALUES (?,?,?,?,?,?,?,?)""", (f'large-{i}', title, 'Scale Artist', 'Scale Album', 120, '0.wav', 'local', now+i+1))
         db.execute("INSERT INTO playlists VALUES ('sample','Sample playlist',?)", (now,))
         db.execute("INSERT INTO playlist_tracks VALUES ('sample','0',0)")
     server = make_server("127.0.0.1", 0, app, threaded=True)

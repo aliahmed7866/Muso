@@ -1,8 +1,9 @@
 'use strict';
 const $ = id => document.getElementById(id);
-let audio = $('audio');
-const audioDecks = [audio, $('audio-next')];
-const sound = new MusoSound(audioDecks);
+const native = window.MusoAndroid;
+let audio = native ? native.audio : $('audio');
+const audioDecks = native ? [] : [audio, $('audio-next')];
+const sound = native ? native.createSound(MusoSound) : new MusoSound(audioDecks);
 let fadeRequest = null, fadingOut = null, fadeTimer = null, playbackGeneration = 0, failedFade = '';
 const dialog = $('dialog');
 const token = document.querySelector('meta[name=muso-token]').content;
@@ -23,8 +24,16 @@ const recapMonth = new Date();
 recapMonth.setDate(1);
 const playbackKey = 'muso.playback.v1';
 const sleepKey = 'muso.sleep.v1';
+let libraryPage = {key: '', limit: 150};
+const queuePage = {limit: 150};
+const searchIndex = new WeakMap();
+const normaliseSearch = text => String(text).normalize('NFKD').replace(/\p{M}/gu, '').toLocaleLowerCase();
 const trackOrder = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'});
-const trackById = id => tracks.find(track => track.id === id);
+let indexedTracks, trackIndex;
+const trackById = id => {
+  if (indexedTracks !== tracks) { indexedTracks = tracks; trackIndex = new Map(tracks.map(track => [track.id, track])); }
+  return trackIndex.get(id);
+};
 const time = value => Number.isFinite(value) ? Math.floor(value / 60) + ':' + String(Math.floor(value % 60)).padStart(2, '0') : '0:00';
 const totalTime = seconds => seconds >= 3600 ? `${Math.floor(seconds / 3600)}h ${Math.floor(seconds % 3600 / 60)}m`
   : seconds >= 60 ? `${Math.floor(seconds / 60)}m` : `${Math.floor(seconds)}s`;
@@ -85,6 +94,7 @@ function button(text, action, cls, label) {
 }
 
 async function api(path, method = 'GET', data) {
+  if (native) return native.api(path, method, data);
   const headers = {'X-Muso-Token': token};
   if (data && !(data instanceof FormData)) {
     headers['Content-Type'] = 'application/json';
@@ -200,7 +210,8 @@ $('refresh-library').addEventListener('click', async () => {
 
 async function refresh() {
   ({tracks, playlists, discovery: daily} = await api('library'));
-  if (current && !trackById(current)) {
+  if (native) await native.command('prune');
+  if (!native && current && !trackById(current)) {
     cancelTransition();
     current = '';
     resumeAt = null;
@@ -208,8 +219,10 @@ async function refresh() {
     audio.removeAttribute('src');
     audio.load();
   }
+  const previousQueueSize = queue.length + history.length;
   queue = queue.filter(trackById);
   history = history.filter(trackById);
+  if (native && previousQueueSize !== queue.length + history.length) savePlayback();
   selected = new Set([...selected].filter(trackById));
   if (view === 'discover' && updateDailyControls) updateDailyControls();
   else render();
@@ -220,10 +233,9 @@ function initializeLibrary() {
   if (libraryReady) return Promise.resolve();
   if (!initializing) {
     $('status').textContent = 'Connecting to Muso…';
-    initializing = refresh().then(() => {
-      restorePlayback();
-      restoreSleep();
-      resumeAfterReload();
+    initializing = refresh().then(async () => {
+      if (native) await native.command('state');
+      else { restorePlayback(); restoreSleep(); resumeAfterReload(); }
       libraryReady = true;
       $('status').textContent = '● On this device';
     }).catch(error => {
@@ -270,6 +282,9 @@ function addToQueue(ids, next = false) {
     known.add(id);
     return true;
   });
+  const existing = new Set(queue);
+  const size = history.length + (current ? 1 : 0) + queue.length + additions.filter(id => !existing.has(id)).length;
+  if (native && size > 10000) return toast('Choose up to 10,000 songs for one queue.');
   if (next) queue = [...additions, ...queue.filter(id => !known.has(id))];
   else queue.push(...additions);
   savePlayback();
@@ -590,6 +605,38 @@ function renderView() {
   const resultsCount = node('p', '', 'muted results-count');
   const list = node('div');
   let shown = [];
+  const pages = node('div', undefined, 'library-pages');
+  const pageCount = node('span', '', 'muted'); pageCount.setAttribute('role', 'status');
+  const more = button('Show more songs', () => {
+    const from = Math.min(libraryPage.limit, shown.length);
+    libraryPage.limit += 150;
+    appendRows(from, Math.min(libraryPage.limit, shown.length));
+    updatePages();
+    if (more.hidden && document.activeElement === more) list.children[from]?.querySelector('button')?.focus({preventScroll: true});
+  });
+  pages.append(pageCount, more);
+  function updatePages() {
+    const visible = Math.min(libraryPage.limit, shown.length);
+    pages.hidden = shown.length <= 150;
+    pageCount.textContent = `Showing ${visible} of ${shown.length} songs`;
+    more.hidden = visible >= shown.length;
+    more.textContent = `Show ${Math.min(150, shown.length - visible)} more songs`;
+  }
+  function appendRows(from, to) {
+    const fragment = document.createDocumentFragment();
+    for (let index = from; index < to; index++) {
+      const track = shown[index], item = row(track, () => start(shown, index));
+      if (selecting) {
+        item.classList.add('selectable');
+        const check = node('input'); check.type = 'checkbox'; check.checked = selected.has(track.id);
+        check.setAttribute('aria-label', 'Select ' + track.title);
+        check.onchange = () => { if (check.checked) selected.add(track.id); else selected.delete(track.id); updateSelection(); };
+        item.prepend(check);
+      }
+      fragment.append(item);
+    }
+    list.append(fragment);
+  }
   function updateSelection() {
     selectionBar.replaceChildren();
     selectionBar.hidden = !selecting;
@@ -617,9 +664,12 @@ function renderView() {
   }
   function renderList() {
     clearSearch.hidden = !filter;
-    const words = filter.toLocaleLowerCase().trim().split(/\s+/);
+    const pageKey = JSON.stringify([view, filter, sortOrder, activeMix, browseBy, browseGroup]);
+    if (libraryPage.key !== pageKey) libraryPage = {key: pageKey, limit: 150};
+    const words = normaliseSearch(filter).trim().split(/\s+/);
     shown = collection.filter(track => {
-      const searchable = [track.title, track.artist, track.album, track.genre].join(' ').toLocaleLowerCase();
+      if (!searchIndex.has(track)) searchIndex.set(track, normaliseSearch([track.title, track.artist, track.album, track.genre].join(' ')));
+      const searchable = searchIndex.get(track);
       return (!groupFilter || groupFilter.has(track.id)) && words.every(word => searchable.includes(word));
     });
     if (comparators[sortOrder]) shown.sort(comparators[sortOrder]);
@@ -627,23 +677,9 @@ function renderView() {
     shuffleAll.disabled = !shown.length;
     resultsCount.textContent = `${shown.length} songs · ${totalTime(shown.reduce((sum, track) => sum + (track.duration || 0), 0))} total`;
     updateSelection();
-    list.replaceChildren(...shown.map((track, index) => {
-      const item = row(track, () => start(shown, index));
-      if (selecting) {
-        item.classList.add('selectable');
-        const check = node('input');
-        check.type = 'checkbox';
-        check.checked = selected.has(track.id);
-        check.setAttribute('aria-label', 'Select ' + track.title);
-        check.onchange = () => {
-          if (check.checked) selected.add(track.id);
-          else selected.delete(track.id);
-          updateSelection();
-        };
-        item.prepend(check);
-      }
-      return item;
-    }));
+    list.replaceChildren();
+    appendRows(0, Math.min(libraryPage.limit, shown.length));
+    updatePages();
     if (!shown.length) {
       const empty = node('div', undefined, 'empty');
       empty.append(node('strong', filter || activeMix || groupFilter ? 'No matching songs' : 'No songs yet'));
@@ -670,7 +706,7 @@ function renderView() {
       addToQueue(playlist.tracks);
     }));
   }
-  $('body').append(toolbar, collectionActions, resultsCount, selectionBar, list);
+  $('body').append(toolbar, collectionActions, resultsCount, selectionBar, list, pages);
   renderList();
 }
 
@@ -810,10 +846,10 @@ function choosePlaylist(trackOrIds) {
   modal('Add to playlist', options);
 }
 
-function orderedTracks(container, ids, onChange, play, beforeChange = () => {}) {
+function orderedTracks(container, ids, onChange, play, beforeChange = () => {}, page = (container.musoPage ||= {limit: 150})) {
   const rows = document.createDocumentFragment();
   let dragged = null;
-  ids.forEach((id, index) => {
+  ids.slice(0, page.limit).forEach((id, index) => {
     const track = trackById(id);
     if (!track) return;
     const entry = node('div', undefined, 'ordered-track');
@@ -824,6 +860,7 @@ function orderedTracks(container, ids, onChange, play, beforeChange = () => {}) 
       if (destination === index) return;
       beforeChange();
       ids.splice(destination, 0, ids.splice(index, 1)[0]);
+      page.limit = Math.max(page.limit, destination + 1);
       onChange();
     };
     const up = button('↑', () => move(index - 1), 'icon', 'Move ' + track.title + ' up');
@@ -854,6 +891,17 @@ function orderedTracks(container, ids, onChange, play, beforeChange = () => {}) 
     rows.append(entry);
   });
   container.replaceChildren(rows);
+  if (ids.length > 150) {
+    const paging = node('div', undefined, 'library-pages');
+    paging.append(node('small', `Showing ${Math.min(page.limit, ids.length)} of ${ids.length} songs`));
+    if (page.limit < ids.length) paging.append(button(`Show ${Math.min(150, ids.length - page.limit)} more in this list`, () => {
+      page.limit += 150;
+      const top = dialog.scrollTop;
+      orderedTracks(container, ids, onChange, play, beforeChange, page);
+      dialog.scrollTop = top;
+    }));
+    container.append(paging);
+  }
 }
 
 function managePlaylist(playlist) {
@@ -895,13 +943,56 @@ async function importLink(url, job) {
   toast(result.message || 'Import queued');
 }
 
+let audioImportTimer, audioImportPolling, lastAudioImportRefresh = '';
+function renderAudioImport(state) {
+  const status = $('audio-import-status'), choose = $('choose-audio');
+  if (!status || !choose) return;
+  choose.disabled = ['choosing', 'importing'].includes(state.phase);
+  const signature = JSON.stringify(state);
+  if (status.dataset.state === signature) return;
+  status.dataset.state = signature;
+  status.replaceChildren(node('p', state.message || 'MP3, M4A, FLAC, WAV, OGG, Opus or AAC.', 'muted'));
+  if (state.phase === 'importing') {
+    const progress = node('progress');
+    progress.max = Math.max(1, state.total || 0); progress.value = state.completed || 0;
+    progress.setAttribute('aria-label', 'Audio import progress');
+    status.append(progress, node('small', `${state.completed || 0} of ${state.total || 0} files · keep Muso open. You can keep listening.`));
+    const stop = button(state.stopping ? 'Stopping…' : 'Stop import', async () => renderAudioImport(await native.importAudio('cancel')));
+    stop.disabled = Boolean(state.stopping); status.append(stop);
+  }
+  if (['done', 'cancelled', 'interrupted', 'error'].includes(state.phase)) {
+    status.append(node('p', `${state.saved || 0} imported · ${state.duplicates || 0} already saved.`));
+    if (state.errors?.length) {
+      const details = node('details'), list = node('ul');
+      details.append(node('summary', `${state.errors.length} files need attention`));
+      state.errors.forEach(error => list.append(node('li', error))); details.append(list); status.append(details);
+    }
+    status.append(button('Dismiss import result', async () => renderAudioImport(await native.importAudio('dismiss'))));
+  }
+}
+function refreshAudioImport() {
+  if (!native) return Promise.resolve(null);
+  if (audioImportPolling) return audioImportPolling;
+  audioImportPolling = native.importAudio('status').then(async state => {
+    renderAudioImport(state);
+    const signature = `${state.job}:${state.saved}`;
+    if (state.saved > 0 && signature !== lastAudioImportRefresh) {
+      await refresh();
+      lastAudioImportRefresh = signature;
+    }
+    return state;
+  }).finally(() => { audioImportPolling = null; });
+  return audioImportPolling;
+}
+
 function addMusic() {
+  clearInterval(audioImportTimer);
   const label = node('label', 'Import audio files');
   const upload = node('input');
   upload.type = 'file';
   upload.multiple = true;
   upload.accept = '.mp3,.m4a,.flac,.wav,.ogg,.opus,.aac';
-  const status = node('p', 'MP3, M4A, FLAC, WAV, OGG, Opus or AAC.', 'muted');
+  const status = node(native ? 'div' : 'p', 'MP3, M4A, FLAC, WAV, OGG, Opus or AAC.', 'muted');
   upload.onchange = async () => {
     const files = [...upload.files];
     upload.disabled = true;
@@ -924,12 +1015,132 @@ function addMusic() {
     status.textContent = saved + ' imported. ' + (skipped ? skipped + ' already in your library. ' : '') + failures.join(' ');
     try { await refresh(); } catch (error) { toast(error.message); }
   };
-  label.append(upload);
+  if (native) {
+    const choose = button('Choose audio files', async () => {
+      choose.disabled = true;
+      try { renderAudioImport(await native.importAudio()); }
+      finally { await refreshAudioImport(); }
+    }, 'primary');
+    choose.id = 'choose-audio';
+    label.replaceChildren(choose);
+    status.id = 'audio-import-status';
+    status.setAttribute('role', 'status');
+  } else label.append(upload);
   const content = node('div', undefined, 'stack');
   content.append(form('Music link', 'Paste a song link', 'Import link', url => importLink(url)),
     node('small', 'YouTube, Spotify tracks and SoundCloud. Spotify links let you choose a YouTube recording.'),
     label, status);
+  if (native) content.append(button('Transfer & backup', transferMusic, 'primary'), node('small', 'Bring your Termux library here, or save a backup of this app.'));
   modal('Add music', content);
+  if (native) {
+    refreshAudioImport().catch(error => toast(error.message));
+    audioImportTimer = setInterval(() => {
+      if (!dialog.open || $('dialog-title').textContent !== 'Add music') { clearInterval(audioImportTimer); return; }
+      refreshAudioImport().catch(error => toast(error.message));
+    }, 700);
+  }
+}
+
+let transferTimer;
+async function transferMusic() {
+  clearInterval(transferTimer);
+  const sheet = node('div', undefined, 'stack transfer-sheet');
+  const intro = node('div', undefined, 'transfer-intro');
+  intro.append(node('small', 'MUSO • TRANSFER & BACKUP'), node('h3', 'Bring your music with you'),
+    node('p', 'Move your Termux songs, playlists, likes and listening history into this app. Your originals stay in Termux.', 'muted'));
+  const live = node('section', undefined, 'transfer-live');
+  live.hidden = true;
+  live.setAttribute('aria-live', 'polite'); live.setAttribute('aria-atomic', 'true');
+  const guide = node('div', undefined, 'stack transfer-guide');
+  let acting = false, last = '', refreshed = false;
+  const formatSize = value => value >= 1024 ** 3 ? (value / 1024 ** 3).toFixed(1) + ' GB' : Math.max(1, Math.ceil(value / 1024 ** 2)) + ' MB';
+  const act = async op => {
+    if (acting) return;
+    acting = true;
+    if (op === 'start') refreshed = false;
+    try { render(await native.transfer(op)); } finally { acting = false; }
+  };
+  const controls = [];
+  const control = (text, op, primary) => {
+    const item = button(text, () => act(op), primary ? 'primary' : undefined);
+    controls.push(item); return item;
+  };
+  const step = (number, title, description, ...items) => {
+    const card = node('section', undefined, 'transfer-step');
+    card.append(node('span', number, 'transfer-number'), node('h3', title), node('p', description, 'muted'), ...items);
+    return card;
+  };
+  const command = 'python ~/storage/downloads/Muso-transfer.py';
+  const code = node('code', command);
+  const pre = node('pre'); pre.append(code);
+  const copy = button('Copy command', async () => { await native.transfer('copy', {text: command}); toast('Command copied'); });
+  guide.append(
+    step('1', 'Save the export tool', 'Choose Downloads and keep the name Muso-transfer.py. No update to your Termux app is needed.', control('Save Termux export tool', 'tool')),
+    step('2', 'Run it in Termux', 'If shared storage is not enabled, run termux-setup-storage and allow access first. Then paste this command:', pre, copy,
+      node('small', 'Wait for “Done”. The tool finds your Muso library and creates a Muso-backup ZIP in Downloads.')),
+    step('3', 'Bring the backup here', 'Choose that ZIP from Downloads. You can review what is inside before importing.', control('Choose backup ZIP', 'choose', true))
+  );
+  const exportCard = node('section', undefined, 'transfer-export');
+  exportCard.append(node('h3', 'Back up this Android library'), node('p', 'Save all your songs and library history as a portable ZIP to restore in Muso later.', 'muted'), control('Save Android backup', 'export'));
+  sheet.append(intro, live, guide, exportCard);
+  modal('Transfer & backup', sheet);
+  function render(state) {
+    const signature = JSON.stringify(state);
+    if (signature === last) return;
+    last = signature;
+    const busy = ['choosing', 'reading', 'importing', 'exporting', 'saving'].includes(state.phase);
+    controls.forEach(item => { item.disabled = busy; });
+    guide.hidden = ['ready', 'importing'].includes(state.phase) || state.phase === 'done' && state.kind === 'import';
+    exportCard.hidden = guide.hidden;
+    intro.hidden = guide.hidden;
+    live.replaceChildren();
+    if (state.phase === 'idle' && !state.message) { live.hidden = true; return; }
+    live.hidden = false;
+    live.dataset.phase = state.phase;
+    live.append(node('strong', state.message || 'Ready to transfer'));
+    if (busy && state.phase !== 'choosing') {
+      const progress = node('progress'); progress.setAttribute('aria-label', 'Transfer progress');
+      const total = state.phase === 'reading' ? state.totalBytes : state.total;
+      const completed = state.phase === 'reading' ? state.copiedBytes : state.completed;
+      if (total > 0) { progress.max = total; progress.value = completed || 0; }
+      live.append(progress, node('small', state.phase === 'reading' ? `${formatSize(state.copiedBytes || 0)} read` : state.total ? `${state.completed || 0} of ${state.total} songs` : 'Preparing…'),
+        node('p', 'Keep Muso open until this finishes. You can keep listening while it works.', 'muted'));
+    }
+    if (state.phase === 'ready') {
+      const p = state.preview;
+      live.append(node('p', state.filename || 'Muso backup', 'muted'));
+      const stats = node('dl', undefined, 'transfer-stats');
+      for (const [label, value] of [['Songs', p.tracks], ['Playlists', p.playlists], ['Liked songs', p.liked], ['Listens', p.events]]) {
+        const pair = node('div'); pair.append(node('dt', label), node('dd', String(value))); stats.append(pair);
+      }
+      live.append(stats, node('p', `${formatSize(p.bytes)} of music · ${p.matches} matching audio files already saved. Duplicates are skipped.`, 'muted'));
+      if (!p.canImport) live.append(node('p', `Free ${formatSize(p.requiredBytes - p.freeBytes)} more storage, then choose the backup again.`, 'transfer-error'));
+      const start = button('Import into Muso', () => act('start'), 'primary'); start.disabled = !p.canImport;
+      const actions = node('div', undefined, 'actions'); actions.append(start, button('Choose another backup', () => act('choose')), button('Cancel', () => act('discard'))); live.append(actions);
+    }
+    if (state.phase === 'done' && state.kind === 'import') {
+      const result = state.result;
+      live.append(node('p', `${result.saved} songs added · ${result.duplicates} already saved.`));
+      if (result.errors.length) {
+        const detail = node('details'); detail.append(node('summary', `${result.errors.length} files need attention`));
+        const list = node('ul'); result.errors.forEach(error => list.append(node('li', error))); detail.append(list); live.append(detail);
+        if (state.canRetry) live.append(button('Retry remaining files', () => act('start')));
+      } else live.append(node('p', 'Your playlists, likes and listening history are ready.', 'muted'));
+      live.append(button('Go to my library', () => { dialog.close(); navigate('library'); }, 'primary'), button('Transfer another backup', () => act('discard')));
+      if (!refreshed) { refreshed = true; refresh().catch(error => toast(error.message)); }
+    }
+    if (['error', 'interrupted'].includes(state.phase)) {
+      if (state.canRetry) live.append(button('Retry import safely', () => act('start'), 'primary'));
+      live.append(button('Choose backup ZIP', () => act('choose')), button('Dismiss', () => act('discard')));
+    }
+  }
+  const poll = async () => {
+    if (!dialog.open || $('dialog-title').textContent !== 'Transfer & backup') { clearInterval(transferTimer); return; }
+    if (acting) return;
+    try { render(await native.transfer('status')); } catch (error) { live.hidden = false; live.textContent = error.message; }
+  };
+  await poll();
+  transferTimer = setInterval(poll, 700);
 }
 
 function candidates(results, job) {
@@ -1011,6 +1222,7 @@ async function poll() {
   if (importing) return;
   importing = true;
   try {
+    const phoneImport = await refreshAudioImport();
     const nextJobs = (await api('jobs')).jobs;
     const changed = JSON.stringify(nextJobs) !== JSON.stringify(jobs);
     jobs = nextJobs;
@@ -1023,15 +1235,18 @@ async function poll() {
     $('imports-badge').hidden = !(pending || attention);
     $('imports-badge').textContent = String(jobs.filter(job => ['queued','working','needs_match','failed'].includes(job.status)).length);
     $('imports-badge').setAttribute('aria-label', attention ? `${attention} imports need attention` : `${pending} pending imports`);
-    $('status').textContent = pending ? pending + ' pending · Imports' : '● On this device';
+    $('status').textContent = phoneImport?.phase === 'importing'
+      ? `Adding music · ${phoneImport.completed || 0}/${phoneImport.total || 0}`
+      : pending ? pending + ' pending · Imports' : '● On this device';
   } finally { importing = false; }
 }
 
 function start(collection, index) {
+  if (native && collection.length - index > 10000) return toast('Choose up to 10,000 songs for one queue. Use a playlist or filter to narrow it down.');
   queue = collection.slice(index + 1).map(track => track.id);
   if (shuffle) shuffleQueue();
   history = [];
-  playTrack(collection[index].id);
+  playTrack(collection[index].id, false);
 }
 
 function shuffleQueue() {
@@ -1042,6 +1257,7 @@ function shuffleQueue() {
 }
 
 function savePlayback() {
+  if (native) { native.sync(current, queue, history, repeat, shuffle); return; }
   const position = resumeAt ?? (audio.ended ? 0 : audio.currentTime);
   try {
     localStorage.setItem(playbackKey, JSON.stringify({
@@ -1099,6 +1315,7 @@ function finishFade() {
 }
 
 function resumePlayback() {
+  if (native) return native.command('play');
   const element = audio, generation = playbackGeneration;
   if (!sound.context && !sound.settings.enabled) return element.play();
   return sound.activate().then(() => {
@@ -1107,11 +1324,13 @@ function resumePlayback() {
 }
 
 function pausePlayback() {
+  if (native) { native.command('pause').catch(error => toast(error.message)); return; }
   cancelTransition();
   audio.pause();
 }
 
 function seekPlayback(seconds) {
+  if (native) { native.command('seek', {seconds}).catch(error => toast(error.message)); return; }
   if (!Number.isFinite(audio.duration) || audio.duration <= 0) return;
   cancelTransition();
   failedFade = '';
@@ -1135,7 +1354,7 @@ function commitTrack(id, recordHistory, options = {}) {
   lastAudioTime = 0;
   resumeAt = null;
   failedFade = '';
-  savePlayback();
+  if (!native) savePlayback();
   player();
   if (dialog.open && $('dialog-title').textContent === 'Play queue') queueDialog();
 }
@@ -1143,6 +1362,11 @@ function commitTrack(id, recordHistory, options = {}) {
 function playTrack(id, recordHistory = true, options = {}) {
   const track = trackById(id);
   if (!track) return;
+  if (native) {
+    commitTrack(id, recordHistory, options);
+    native.command('load', {current, ids: [...history, current, ...queue], index: history.length, repeat, shuffle}).catch(error => toast(error.message));
+    return;
+  }
   cancelTransition();
   if (!options.noFade && sound.canFade && current && current !== id && !audio.paused && audio.readyState >= 2) {
     crossfadeTo(id, recordHistory, options);
@@ -1220,6 +1444,7 @@ function prepareTransition() {
 }
 
 function advance(ended = false) {
+  if (native) { native.command('next').catch(error => toast(error.message)); return; }
   if (ended && repeat === 2 && current) {
     counted = false;
     playedSeconds = 0;
@@ -1243,6 +1468,7 @@ function advance(ended = false) {
 }
 
 function previous() {
+  if (native) { native.command('previous').catch(error => toast(error.message)); return; }
   if (audio.currentTime > 3 || !history.length) {
     if (current) seekPlayback(0);
     return;
@@ -1269,14 +1495,14 @@ function player() {
   $('play').setAttribute('aria-label', audio.paused ? 'Play' : 'Pause');
   $('queue').replaceChildren(icon('playlist'), node('span', queue.length ? 'Queue · ' + queue.length : 'Queue', 'queue-label'));
   $('queue').setAttribute('aria-label', queue.length ? `Play queue, ${queue.length} songs up next` : 'Play queue');
-  $('next').disabled = !queue.length;
+  $('next').disabled = native ? !native.state.canNext : !queue.length;
   $('prev').disabled = !current;
   updateNowPlaying();
   position();
   for (const row of document.querySelectorAll('.track[data-track-id]')) {
     row.classList.toggle('playing', row.dataset.trackId === current);
   }
-  if ('mediaSession' in navigator && track) {
+  if (!native && 'mediaSession' in navigator && track) {
     navigator.mediaSession.metadata = new MediaMetadata({title: track.title, artist: track.artist, album: track.album});
     navigator.mediaSession.playbackState = audio.paused ? 'paused' : 'playing';
   }
@@ -1343,7 +1569,9 @@ function nowPlaying() {
   actions.append(button('Queue', queueDialog), identified(button('Sleep', () => $('sleep').click()), 'np-sleep'),
     identified(button('Sound', soundDialog), 'np-sound'), button('Song options', () => { const track = trackById(current); if (track) trackMenu(track); }));
   const next = identified(button('', queueDialog, 'up-next', 'View upcoming songs'), 'np-up-next');
-  content.append(cover, details, progress, controls, actions, next);
+  const notice = identified(node('div', undefined, 'playback-notice'), 'np-status');
+  notice.hidden = true; notice.setAttribute('role', 'status');
+  content.append(cover, details, notice, progress, controls, actions, next);
   modal('Now Playing', content);
   updateNowPlaying();
   position();
@@ -1355,10 +1583,15 @@ function updateNowPlaying() {
   coverArt($('np-cover'), track);
   $('np-title').textContent = track?.title || 'Ready when you are';
   $('np-artist').textContent = [track?.artist, track?.album].filter(Boolean).join(' · ') || 'Press play to start your queue';
+  const notice = $('np-status');
+  notice.hidden = !native || !native.state.error && !native.state.buffering;
+  notice.replaceChildren();
+  if (native?.state.error) notice.append(node('p', native.state.error), button('Retry playback', resumePlayback));
+  else if (native?.state.buffering) notice.append(node('p', 'Preparing audio…'));
   $('np-play').replaceChildren(icon(audio.paused ? 'play' : 'pause'));
   $('np-play').setAttribute('aria-label', audio.paused ? 'Play' : 'Pause');
   $('np-prev').disabled = !current;
-  $('np-next').disabled = !queue.length;
+  $('np-next').disabled = native ? !native.state.canNext : !queue.length;
   $('np-like').disabled = !track;
   $('np-like').classList.toggle('on', Boolean(track?.liked));
   $('np-like').setAttribute('aria-label', track?.liked ? 'Unlike current song' : 'Like current song');
@@ -1415,7 +1648,7 @@ function queueDialog() {
     orderedTracks(rows, queue, changed, (id, index) => {
       queue.splice(index, 1);
       playTrack(id);
-    }, snapshot);
+    }, snapshot, queuePage);
     content.append(rows, button('Clear queue', () => {
       snapshot();
       queue = [];
@@ -1462,7 +1695,8 @@ function setRepeat(mode) {
   if (fadeRequest) cancelTransition();
   repeat = mode;
   updatePlaybackModes();
-  savePlayback();
+  if (native) native.command('repeat', {mode}).catch(error => toast(error.message));
+  else savePlayback();
 }
 $('repeat').onclick = () => {
   const options = node('div', undefined, 'stack');
@@ -1486,8 +1720,8 @@ function updateSleep() {
 
 function soundDialog() {
   const content = node('div', undefined, 'sound-panel');
-  const intro = node('p', 'Shape your sound and let songs flow into each other. These settings affect playback on this browser only.', 'muted sound-intro');
-  const toggle = button(sound.settings.enabled ? 'EQ & crossfade on' : 'Enable EQ & crossfade', async () => {
+  const intro = node('p', native ? 'Sound settings apply to native playback, including while the screen is off. Equalizer support depends on your device.' : 'Shape your sound and let songs flow into each other. These settings affect playback on this browser only.', 'muted sound-intro');
+  const toggle = button(sound.settings.enabled ? (native ? 'Equalizer on' : 'EQ & crossfade on') : (native ? 'Enable equalizer' : 'Enable EQ & crossfade'), async () => {
     toggle.disabled = true;
     const enabled = !sound.settings.enabled;
     cancelTransition();
@@ -1553,6 +1787,7 @@ function soundDialog() {
   const transition = node('div', undefined, 'sound-section');
   transition.append(node('h3', 'Smooth transitions'), slider('crossfade', 'Crossfade', 0, 10, 1, value => value ? value + ' seconds' : 'Off', !sound.settings.enabled),
     node('p', 'Overlap the end of a song with the start of the next. Manual skips use a shorter fade. Loop-song and “After this song” keep the full ending.', 'muted'));
+  if (native) transition.replaceChildren(node('p', 'Native playback uses gapless transitions where the audio files support them. Crossfade is not included in this Android build.', 'muted'));
   const levels = node('div', undefined, 'sound-section');
   levels.append(slider('volume', 'Volume', 0, 100, 1, value => value + '%'),
     slider('speed', 'Playback speed', .75, 1.5, .05, value => value.toFixed(2) + '×'),
@@ -1570,6 +1805,7 @@ function soundDialog() {
 $('sound').onclick = soundDialog;
 
 function setSleep(until = 0, afterSong = false) {
+  if (native) { native.command('sleep', {until, afterSong}).catch(error => toast(error.message)); return; }
   cancelTransition();
   sleepUntil = until;
   sleepAfterSong = afterSong;
@@ -1587,6 +1823,7 @@ function scheduleSleepCheck() {
 }
 
 function checkSleep(ended = false) {
+  if (native) return false;
   if ((sleepUntil && Date.now() >= sleepUntil) || (ended && sleepAfterSong)) {
     setSleep();
     pausePlayback();
@@ -1680,7 +1917,7 @@ element.onerror = () => {
   else if (element === fadingOut) finishFade();
 };
 }
-if ('mediaSession' in navigator) {
+if (!native && 'mediaSession' in navigator) {
   for (const [action, callback] of Object.entries({play: () => resumePlayback().catch(() => {}), pause: pausePlayback, nexttrack: () => advance(), previoustrack: previous, seekto: event => seekPlayback(event.seekTime)})) {
     try { navigator.mediaSession.setActionHandler(action, callback); } catch { /* Browser support varies. */ }
   }
@@ -1699,6 +1936,61 @@ function resumeAfterReload() {
   });
 }
 
+if (native) {
+  $('install').hidden = true;
+  let lastPresentation = '', lastNativeIds, lastNativeIndex, lastNativeTracks;
+  native.handleBack = () => {
+    if (dialog.open) { dialog.close(); return true; }
+    if (selecting) { selecting = false; selected.clear(); }
+    else if (filter) filter = '';
+    else if (view === 'library' && browseGroup) browseGroup = '';
+    else if (view === 'library' && browseBy !== 'songs') browseBy = 'songs';
+    else if (view === 'library' && activeMix) activeMix = '';
+    else {
+      if (view === 'library') return false; // Android may background the task at the library root.
+      const parent = playlists.some(playlist => playlist.id === view) ? 'playlists'
+        : view === 'finds' ? 'discover' : 'library';
+      navigate(parent);
+      return true;
+    }
+    render();
+    return true;
+  };
+  window.addEventListener('muso-native-error', event => toast(event.detail));
+  native.onState = (state, fromCommand) => {
+    const ids = state.ids || [];
+    const changed = fromCommand || ids !== lastNativeIds || state.index !== lastNativeIndex || tracks !== lastNativeTracks || state.current !== current;
+    const previousCurrent = current, previousQueue = changed && dialog.open && $('dialog-title').textContent === 'Play queue' ? JSON.stringify(queue) : '';
+    current = state.current || '';
+    if (changed) {
+      history = ids.slice(0, state.index).filter(trackById);
+      queue = ids.slice(state.index + 1).filter(trackById);
+      lastNativeIds = ids; lastNativeIndex = state.index; lastNativeTracks = tracks;
+    }
+    repeat = state.repeat || 0;
+    shuffle = Boolean(state.shuffle);
+    sleepUntil = state.sleepUntil || 0;
+    sleepAfterSong = Boolean(state.sleepAfterSong);
+    sound.settings = {...MusoSound.defaults, ...state.sound, crossfade: 0};
+    const presentation = JSON.stringify([current, state.playing, state.canNext, repeat, shuffle, queue.length, queue[0], sound.settings.enabled, state.error, state.buffering]);
+    updateSleep();
+    if (presentation !== lastPresentation) {
+      lastPresentation = presentation;
+      updatePlaybackModes(); player();
+    } else position();
+    if (changed && dialog.open && $('dialog-title').textContent === 'Play queue' && (current !== previousCurrent || JSON.stringify(queue) !== previousQueue)) queueDialog();
+  };
+  const shared = () => {
+    if (!native.shared) return;
+    const value = native.shared;
+    native.shared = '';
+    addMusic();
+    const input = dialog.querySelector('input[aria-label="Music link"]');
+    if (input) input.value = value;
+  };
+  window.addEventListener('muso-share', shared);
+  if (native.shared) shared();
+}
 const launch = new URLSearchParams(location.search);
 if (launch.has('imports')) view = 'imports';
 else if (launch.has('discover')) view = 'discover';
@@ -1743,7 +2035,7 @@ setInterval(async () => {
 
 let installPrompt;
 const installButton = $('install');
-installButton.hidden = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+installButton.hidden = Boolean(native) || window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 window.addEventListener('beforeinstallprompt', event => {
   event.preventDefault();
   installPrompt = event;
@@ -1762,5 +2054,5 @@ installButton.onclick = async () => {
     modal('Install Muso', node('p', 'Open your browser menu and choose Install app or Add to Home screen.'));
   }
 };
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if (!native && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
