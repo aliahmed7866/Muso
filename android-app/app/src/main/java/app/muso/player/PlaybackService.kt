@@ -186,8 +186,14 @@ class PlaybackService : MediaSessionService() {
             }
             "pause" -> player.pause()
             "seek" -> player.seekTo((request.optDouble("seconds", 0.0).coerceAtLeast(0.0) * 1000).toLong())
-            "next" -> if (player.hasNextMediaItem()) player.seekToNextMediaItem()
-            "previous" -> player.seekToPrevious()
+            "next" -> if (player.hasNextMediaItem()) {
+                player.seekToNextMediaItem()
+                if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            }
+            "previous" -> {
+                player.seekToPrevious()
+                if (player.mediaItemCount > 0 && player.playbackState == Player.STATE_IDLE) player.prepare()
+            }
             "clear" -> { player.stop(); player.clearMediaItems() }
             "sound" -> { sound = request.getJSONObject("settings"); applySound() }
             "sleep" -> {

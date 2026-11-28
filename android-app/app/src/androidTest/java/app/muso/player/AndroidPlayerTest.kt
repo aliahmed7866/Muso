@@ -166,6 +166,13 @@ class AndroidPlayerTest {
             command(JSONObject().put("op", "next"))
             assertEquals(id1, state().getString("current"))
             assertFalse(state().getBoolean("playing"))
+            command(JSONObject().put("op", "queue").put("items", items).put("current", id1).put("repeat", 2))
+            command(JSONObject().put("op", "sleep").put("afterSong", true))
+            command(JSONObject().put("op", "play"))
+            waitFor { state().getBoolean("playing") }
+            waitFor { !state().getBoolean("playing") }
+            assertFalse(state().getBoolean("sleepAfterSong"))
+            assertEquals(2, state().getJSONArray("ids").length())
             onWebView().withElement(findElement(Locator.ID, "close")).perform(webClick())
             onWebView().withElement(findElement(Locator.ID, "add")).perform(webClick())
             onWebView().withElement(findElement(Locator.XPATH, "//button[text()='Transfer & backup']")).perform(webClick())
@@ -264,6 +271,14 @@ class AndroidPlayerTest {
             assertEquals(id2, state().getString("current"))
             assertEquals(1, state().getJSONArray("ids").length())
             assertFalse(state().getBoolean("playing"))
+            val broken = File(context.filesDir, "library/media/broken-test.wav").apply { writeText("invalid audio") }
+            val brokenItem = JSONObject().put("id", "broken-test").put("path", broken.absolutePath).put("title", "Broken audio")
+            command(JSONObject().put("op", "load").put("items", JSONArray().put(brokenItem).put(items.getJSONObject(1))).put("current", "broken-test"))
+            waitFor { state().optString("error").isNotEmpty() }
+            command(JSONObject().put("op", "next"))
+            waitFor { state().getString("current") == id2 && state().getBoolean("playing") }
+            assertEquals("", state().getString("error"))
+            broken.delete()
             // A repeated song must restore its exact occurrence, not the first matching ID.
             val repeated = JSONArray().put(items.getJSONObject(1)).put(items.getJSONObject(0)).put(items.getJSONObject(1))
             command(JSONObject().put("op", "load").put("items", repeated).put("current", id2).put("index", 2))
