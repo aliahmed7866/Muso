@@ -117,9 +117,11 @@ class AndroidPlayerTest {
             val future = main { MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java))).buildAsync() }
             val controller = future.get(30, TimeUnit.SECONDS)
             fun command(request: JSONObject): JSONObject {
-                val response = main { controller.sendCustomCommand(SessionCommand(PlaybackService.COMMAND, Bundle.EMPTY), Bundle().apply { putString("json", request.toString()) }) }.get(15, TimeUnit.SECONDS)
+                val token = SessionPayloads.put(request)
+                val response = main { controller.sendCustomCommand(SessionCommand(PlaybackService.COMMAND, Bundle.EMPTY), Bundle().apply { putString("payload", token) }) }.get(15, TimeUnit.SECONDS)
                 assertEquals(0, response.resultCode)
-                return JSONObject(response.extras.getString("json")!!)
+                assertTrue(response.extras.containsKey("payload"))
+                return SessionPayloads.take(response.extras.getString("payload")!!)
             }
             fun state() = command(JSONObject().put("op", "state"))
             command(JSONObject().put("op", "load").put("items", items).put("current", id1).put("repeat", 0))
@@ -279,6 +281,34 @@ class AndroidPlayerTest {
             waitFor { state().getString("current") == id2 && state().getBoolean("playing") }
             assertEquals("", state().getString("error"))
             broken.delete()
+            // This payload exceeds Binder's buffer when encoded directly as a String bundle.
+            val large = JSONArray()
+            for (index in 0 until 1000) large.put(JSONObject(items.getJSONObject(1).toString()).put("id", "large-$index")
+                .put("title", "T".repeat(300)).put("artist", "A".repeat(300)).put("album", "B".repeat(300)))
+            assertTrue(large.toString().length > 1_000_000)
+            command(JSONObject().put("op", "load").put("items", large).put("current", "large-0"))
+            command(JSONObject().put("op", "pause"))
+            val fullQueue = state()
+            assertEquals(1000, fullQueue.getJSONArray("ids").length())
+            val compact = command(JSONObject().put("op", "state").put("knownTimeline", fullQueue.getString("timeline")))
+            assertFalse(compact.has("ids"))
+            assertTrue(compact.toString().length < 2000)
+            // Missing entries before a repeated song must not select its last occurrence.
+            val filtered = JSONArray().put(items.getJSONObject(1)).put(items.getJSONObject(0)).put(items.getJSONObject(1)).put(items.getJSONObject(1))
+            val originalIds = JSONArray().put("missing").put(id2).put(id1).put(id2).put(id2)
+            command(JSONObject().put("op", "load").put("items", filtered).put("ids", originalIds).put("current", id2).put("index", 3))
+            assertEquals(2, state().getInt("index"))
+            // Cancellation before the first file leaves the user's source untouched.
+            val cancelledSource = wav("Cancelled import", 2, 700.0)
+            synchronized(AudioImportManager) {
+                AudioImportManager.beginPicker()
+                AudioImportManager.select(context, listOf(Uri.fromFile(cancelledSource)))
+                AudioImportManager.cancel()
+            }
+            waitFor { AudioImportManager.status().optString("phase") == "cancelled" }
+            assertTrue(cancelledSource.exists())
+            assertEquals(0, AudioImportManager.status().getInt("saved"))
+            cancelledSource.delete()
             // A repeated song must restore its exact occurrence, not the first matching ID.
             val repeated = JSONArray().put(items.getJSONObject(1)).put(items.getJSONObject(0)).put(items.getJSONObject(1))
             command(JSONObject().put("op", "load").put("items", repeated).put("current", id2).put("index", 2))
@@ -304,6 +334,25 @@ class AndroidPlayerTest {
                 assertTrue(resumed.getDouble("position") >= 7)
                 assertFalse(resumed.getBoolean("playing"))
             } finally { main { restoredController.release(); context.stopService(android.content.Intent(context, PlaybackService::class.java)) } }
+            waitFor { !serviceRunning() }
+            // Migrate the previous release's saved state when its current file disappeared.
+            val recoveryFile = File(context.filesDir, "library/media/recovery.wav")
+            File(items.getJSONObject(1).getString("path")).copyTo(recoveryFile, overwrite = true)
+            val recovery = JSONObject().put("id", "recovery").put("path", recoveryFile.absolutePath).put("title", "Recovered queue")
+            val legacy = JSONObject().put("items", JSONArray().put(items.getJSONObject(1)).put(recovery))
+                .put("index", 0).put("current", id2).put("position", 7).put("counted", true)
+            context.getSharedPreferences("native-queue", android.content.Context.MODE_PRIVATE).edit().clear().commit()
+            context.getSharedPreferences("native-playback", android.content.Context.MODE_PRIVATE).edit().remove("queue").putString("state", legacy.toString()).commit()
+            File(items.getJSONObject(1).getString("path")).delete()
+            val fallback = main { MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java))).buildAsync() }.get(30, TimeUnit.SECONDS)
+            try {
+                val response = main { fallback.sendCustomCommand(SessionCommand(PlaybackService.COMMAND, Bundle.EMPTY), Bundle().apply { putString("json", "{\"op\":\"state\"}") }) }.get(15, TimeUnit.SECONDS)
+                val recovered = JSONObject(response.extras.getString("json")!!)
+                assertEquals("recovery", recovered.getString("current"))
+                assertEquals(1, recovered.getJSONArray("ids").length())
+                assertEquals(0.0, recovered.getDouble("position"), 0.1)
+                assertFalse(recovered.getBoolean("playing"))
+            } finally { main { fallback.release(); context.stopService(android.content.Intent(context, PlaybackService::class.java)) } }
         } finally { scenario.close() }
     }
 }

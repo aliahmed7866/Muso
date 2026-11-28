@@ -26,18 +26,19 @@
       return result.data;
     },
     command(op, args = {}) {
+      if (args.ids && (!Array.isArray(args.ids) || args.ids.length > 10000)) return Promise.reject(new Error('Choose up to 10,000 songs for one queue.'));
       const revision = ++generation;
       const request = JSON.parse(JSON.stringify({op, ...args}));
       busy++;
       const operation = commandTail.then(async () => {
         try {
-          const state = await call('playback', request);
-          if (revision === generation) native.accept(state);
+          const state = await call('playback', {...request, knownTimeline: native.state.timeline});
+          if (revision === generation) native.accept(state, true);
           return state;
         } catch (error) {
           // Reconcile a failed optimistic edit without replaying the mutation.
           if (revision === generation) {
-            try { const state = await call('playback', {op: 'state'}); if (revision === generation) native.accept(state); } catch {}
+            try { const state = await call('playback', {op: 'state'}); if (revision === generation) native.accept(state, true); } catch {}
           }
           throw error;
         } finally { busy--; }
@@ -45,12 +46,16 @@
       commandTail = operation.catch(() => {});
       return operation;
     },
-    accept(state) {
+    accept(state, fromCommand = false) {
+      if (!Array.isArray(state.ids)) {
+        if (!state.timeline || state.timeline !== native.state.timeline || !Array.isArray(native.state.ids)) return;
+        state = {...state, ids: native.state.ids};
+      }
       native.state = state;
       native.audio.currentTime = state.position || 0;
       native.audio.duration = state.duration || 0;
       native.audio.paused = !state.playing;
-      native.onState?.(state);
+      native.onState?.(state, fromCommand);
       if (state.error && state.error !== lastError) window.dispatchEvent(new CustomEvent('muso-native-error', {detail: state.error}));
       lastError = state.error || '';
     },
@@ -58,7 +63,7 @@
       if (busy || polling || document.visibilityState === 'hidden') return;
       polling = true;
       const revision = generation;
-      try { const state = await call('playback', {op: 'state'}); if (!busy && revision === generation) native.accept(state); }
+      try { const state = await call('playback', {op: 'state', knownTimeline: native.state.timeline}); if (!busy && revision === generation) native.accept(state); }
       catch (error) { window.dispatchEvent(new CustomEvent('muso-native-error', {detail: error.message})); }
       finally { polling = false; }
     },

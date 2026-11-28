@@ -33,6 +33,8 @@ CREATE TABLE IF NOT EXISTS playlist_tracks (
  playlist_id TEXT REFERENCES playlists(id) ON DELETE CASCADE,
  track_id TEXT REFERENCES tracks(id) ON DELETE CASCADE, position INTEGER NOT NULL,
  PRIMARY KEY (playlist_id, track_id));
+CREATE INDEX IF NOT EXISTS playlist_tracks_order ON playlist_tracks(playlist_id,position);
+CREATE INDEX IF NOT EXISTS tracks_created ON tracks(created);
 CREATE TABLE IF NOT EXISTS jobs (
  id TEXT PRIMARY KEY, url TEXT NOT NULL, provider TEXT NOT NULL, status TEXT NOT NULL,
  title TEXT NOT NULL DEFAULT '', message TEXT NOT NULL DEFAULT '', candidates TEXT NOT NULL DEFAULT '[]',
@@ -367,8 +369,11 @@ def create_app(data_dir=None):
                 ORDER BY t.created DESC
             """)]
             playlists = [dict(r) for r in db.execute('SELECT * FROM playlists ORDER BY created')]
+            members = {playlist['id']: [] for playlist in playlists}
+            for row in db.execute('SELECT playlist_id,track_id FROM playlist_tracks ORDER BY playlist_id,position'):
+                members[row['playlist_id']].append(row['track_id'])
             for playlist in playlists:
-                playlist['tracks'] = [r[0] for r in db.execute('SELECT track_id FROM playlist_tracks WHERE playlist_id=? ORDER BY position', (playlist['id'],))]
+                playlist['tracks'] = members[playlist['id']]
             discovery_status = store.discovery_status(db)
         return jsonify(tracks=tracks, playlists=playlists, discovery=discovery_status)
 

@@ -63,10 +63,15 @@ def api(path, method, body):
 
 def items(ids):
     ids = json.loads(ids)
-    if not isinstance(ids, list) or len(ids) > 10000:
+    if not isinstance(ids, list) or len(ids) > 10000 or not all(isinstance(value, str) and len(value) <= 200 for value in ids):
         raise ValueError('Queue is too large')
+    tracks = {}
+    requested = list(dict.fromkeys(ids))
     with _store.db() as db:
-        tracks = {row['id']: dict(row) for row in db.execute('SELECT * FROM tracks')}
+        for offset in range(0, len(requested), 900):
+            batch = requested[offset:offset + 900]
+            rows = db.execute('SELECT id,title,artist,album,filename FROM tracks WHERE id IN (' + ','.join('?' for _ in batch) + ')', batch)
+            tracks.update((row['id'], dict(row)) for row in rows)
     result = []
     for track_id in ids:
         track = tracks.get(track_id)

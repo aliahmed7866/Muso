@@ -2,7 +2,7 @@ name: Muso Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [feature/android-offline-apk, refine/android-0.4]
+    branches: [main, feature/android-offline-apk, 'refine/android-*']
     paths: ['android-app/**', 'static/**', 'templates/**', 'termux/export-android.py', '*.py', '.github/workflows/android-apk.yml']
 permissions:
   contents: read

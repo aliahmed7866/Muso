@@ -39,6 +39,7 @@ async function until(predicate) {
             result = {status:response.status, data:await response.json()};
           } else if (action === 'import') {
             if (args.op === 'choose') phoneImport = {phase:'choosing',message:'Choose audio files from your phone…'};
+            if (args.op === 'cancel') phoneImport = {...phoneImport,phase:'cancelled',message:'Import stopped. Your saved songs are safe.'};
             if (args.op === 'dismiss') phoneImport = {phase:'idle'};
             result = phoneImport;
           } else if (action === 'transfer') {
@@ -57,7 +58,9 @@ async function until(predicate) {
             if (args.op === 'next' && state.index + 1 < state.ids.length) {state.index++;state.current=state.ids[state.index];state.position=0;}
             if (args.op === 'prune') {
               const current=state.current;
-              state.ids=state.ids.filter(id=>args.ids.includes(id));
+              assert.equal(args.ids, undefined, 'Refresh must not send the entire library as a playback queue');
+              const available=(await (await fetch(url+'/api/library')).json()).tracks.map(t=>t.id);
+              state.ids=state.ids.filter(id=>available.includes(id));
               state.index=Math.max(0,state.ids.indexOf(current));state.current=state.ids[state.index]||'';
             }
             state.canNext=state.index+1<state.ids.length;
@@ -140,6 +143,9 @@ async function until(predicate) {
     await until(()=>d.querySelector('#audio-import-status progress')?.value===1);
     d.getElementById('dialog').close(); await click('Add music');
     await until(()=>d.querySelector('#audio-import-status progress')?.value===1);
+    await click('Stop import');
+    assert.ok(d.getElementById('audio-import-status').textContent.includes('1 imported'));
+    assert.equal(d.getElementById('choose-audio').disabled,false);
     phoneImport = {phase:'done',job:'phone-job',total:3,completed:3,saved:2,duplicates:1,errors:['Broken file'],message:'Audio import finished.'};
     await until(()=>d.getElementById('audio-import-status').textContent.includes('2 imported · 1 already saved'));
     assert.equal(d.getElementById('choose-audio').disabled,false);

@@ -24,6 +24,9 @@ const recapMonth = new Date();
 recapMonth.setDate(1);
 const playbackKey = 'muso.playback.v1';
 const sleepKey = 'muso.sleep.v1';
+let libraryPage = {key: '', limit: 150};
+const searchIndex = new WeakMap();
+const normaliseSearch = text => String(text).normalize('NFKD').replace(/\p{M}/gu, '').toLocaleLowerCase();
 const trackOrder = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'});
 let indexedTracks, trackIndex;
 const trackById = id => {
@@ -206,7 +209,7 @@ $('refresh-library').addEventListener('click', async () => {
 
 async function refresh() {
   ({tracks, playlists, discovery: daily} = await api('library'));
-  if (native) await native.command('prune', {ids: tracks.map(track => track.id)});
+  if (native) await native.command('prune');
   if (!native && current && !trackById(current)) {
     cancelTransition();
     current = '';
@@ -278,6 +281,9 @@ function addToQueue(ids, next = false) {
     known.add(id);
     return true;
   });
+  const existing = new Set(queue);
+  const size = history.length + (current ? 1 : 0) + queue.length + additions.filter(id => !existing.has(id)).length;
+  if (native && size > 10000) return toast('Choose up to 10,000 songs for one queue.');
   if (next) queue = [...additions, ...queue.filter(id => !known.has(id))];
   else queue.push(...additions);
   savePlayback();
@@ -598,6 +604,38 @@ function renderView() {
   const resultsCount = node('p', '', 'muted results-count');
   const list = node('div');
   let shown = [];
+  const pages = node('div', undefined, 'library-pages');
+  const pageCount = node('span', '', 'muted'); pageCount.setAttribute('role', 'status');
+  const more = button('Show more songs', () => {
+    const from = Math.min(libraryPage.limit, shown.length);
+    libraryPage.limit += 150;
+    appendRows(from, Math.min(libraryPage.limit, shown.length));
+    updatePages();
+    if (more.hidden && document.activeElement === more) list.children[from]?.querySelector('button')?.focus({preventScroll: true});
+  });
+  pages.append(pageCount, more);
+  function updatePages() {
+    const visible = Math.min(libraryPage.limit, shown.length);
+    pages.hidden = shown.length <= 150;
+    pageCount.textContent = `Showing ${visible} of ${shown.length} songs`;
+    more.hidden = visible >= shown.length;
+    more.textContent = `Show ${Math.min(150, shown.length - visible)} more songs`;
+  }
+  function appendRows(from, to) {
+    const fragment = document.createDocumentFragment();
+    for (let index = from; index < to; index++) {
+      const track = shown[index], item = row(track, () => start(shown, index));
+      if (selecting) {
+        item.classList.add('selectable');
+        const check = node('input'); check.type = 'checkbox'; check.checked = selected.has(track.id);
+        check.setAttribute('aria-label', 'Select ' + track.title);
+        check.onchange = () => { if (check.checked) selected.add(track.id); else selected.delete(track.id); updateSelection(); };
+        item.prepend(check);
+      }
+      fragment.append(item);
+    }
+    list.append(fragment);
+  }
   function updateSelection() {
     selectionBar.replaceChildren();
     selectionBar.hidden = !selecting;
@@ -625,9 +663,12 @@ function renderView() {
   }
   function renderList() {
     clearSearch.hidden = !filter;
-    const words = filter.toLocaleLowerCase().trim().split(/\s+/);
+    const pageKey = JSON.stringify([view, filter, sortOrder, activeMix, browseBy, browseGroup]);
+    if (libraryPage.key !== pageKey) libraryPage = {key: pageKey, limit: 150};
+    const words = normaliseSearch(filter).trim().split(/\s+/);
     shown = collection.filter(track => {
-      const searchable = [track.title, track.artist, track.album, track.genre].join(' ').toLocaleLowerCase();
+      if (!searchIndex.has(track)) searchIndex.set(track, normaliseSearch([track.title, track.artist, track.album, track.genre].join(' ')));
+      const searchable = searchIndex.get(track);
       return (!groupFilter || groupFilter.has(track.id)) && words.every(word => searchable.includes(word));
     });
     if (comparators[sortOrder]) shown.sort(comparators[sortOrder]);
@@ -635,23 +676,9 @@ function renderView() {
     shuffleAll.disabled = !shown.length;
     resultsCount.textContent = `${shown.length} songs · ${totalTime(shown.reduce((sum, track) => sum + (track.duration || 0), 0))} total`;
     updateSelection();
-    list.replaceChildren(...shown.map((track, index) => {
-      const item = row(track, () => start(shown, index));
-      if (selecting) {
-        item.classList.add('selectable');
-        const check = node('input');
-        check.type = 'checkbox';
-        check.checked = selected.has(track.id);
-        check.setAttribute('aria-label', 'Select ' + track.title);
-        check.onchange = () => {
-          if (check.checked) selected.add(track.id);
-          else selected.delete(track.id);
-          updateSelection();
-        };
-        item.prepend(check);
-      }
-      return item;
-    }));
+    list.replaceChildren();
+    appendRows(0, Math.min(libraryPage.limit, shown.length));
+    updatePages();
     if (!shown.length) {
       const empty = node('div', undefined, 'empty');
       empty.append(node('strong', filter || activeMix || groupFilter ? 'No matching songs' : 'No songs yet'));
@@ -678,7 +705,7 @@ function renderView() {
       addToQueue(playlist.tracks);
     }));
   }
-  $('body').append(toolbar, collectionActions, resultsCount, selectionBar, list);
+  $('body').append(toolbar, collectionActions, resultsCount, selectionBar, list, pages);
   renderList();
 }
 
@@ -917,8 +944,10 @@ function renderAudioImport(state) {
     progress.max = Math.max(1, state.total || 0); progress.value = state.completed || 0;
     progress.setAttribute('aria-label', 'Audio import progress');
     status.append(progress, node('small', `${state.completed || 0} of ${state.total || 0} files · keep Muso open. You can keep listening.`));
+    const stop = button(state.stopping ? 'Stopping…' : 'Stop import', async () => renderAudioImport(await native.importAudio('cancel')));
+    stop.disabled = Boolean(state.stopping); status.append(stop);
   }
-  if (['done', 'interrupted', 'error'].includes(state.phase)) {
+  if (['done', 'cancelled', 'interrupted', 'error'].includes(state.phase)) {
     status.append(node('p', `${state.saved || 0} imported · ${state.duplicates || 0} already saved.`));
     if (state.errors?.length) {
       const details = node('details'), list = node('ul');
@@ -1200,10 +1229,11 @@ async function poll() {
 }
 
 function start(collection, index) {
+  if (native && collection.length - index > 10000) return toast('Choose up to 10,000 songs for one queue. Use a playlist or filter to narrow it down.');
   queue = collection.slice(index + 1).map(track => track.id);
   if (shuffle) shuffleQueue();
   history = [];
-  playTrack(collection[index].id);
+  playTrack(collection[index].id, false);
 }
 
 function shuffleQueue() {
@@ -1894,7 +1924,7 @@ function resumeAfterReload() {
 
 if (native) {
   $('install').hidden = true;
-  let lastPresentation = '';
+  let lastPresentation = '', lastNativeIds, lastNativeIndex, lastNativeTracks;
   native.handleBack = () => {
     if (dialog.open) { dialog.close(); return true; }
     if (selecting) { selecting = false; selected.clear(); }
@@ -1913,24 +1943,28 @@ if (native) {
     return true;
   };
   window.addEventListener('muso-native-error', event => toast(event.detail));
-  native.onState = state => {
-    const previousCurrent = current, previousQueue = JSON.stringify(queue);
+  native.onState = (state, fromCommand) => {
     const ids = state.ids || [];
+    const changed = fromCommand || ids !== lastNativeIds || state.index !== lastNativeIndex || tracks !== lastNativeTracks || state.current !== current;
+    const previousCurrent = current, previousQueue = changed && dialog.open && $('dialog-title').textContent === 'Play queue' ? JSON.stringify(queue) : '';
     current = state.current || '';
-    history = ids.slice(0, state.index).filter(trackById);
-    queue = ids.slice(state.index + 1).filter(trackById);
+    if (changed) {
+      history = ids.slice(0, state.index).filter(trackById);
+      queue = ids.slice(state.index + 1).filter(trackById);
+      lastNativeIds = ids; lastNativeIndex = state.index; lastNativeTracks = tracks;
+    }
     repeat = state.repeat || 0;
     shuffle = Boolean(state.shuffle);
     sleepUntil = state.sleepUntil || 0;
     sleepAfterSong = Boolean(state.sleepAfterSong);
     sound.settings = {...MusoSound.defaults, ...state.sound, crossfade: 0};
-    const presentation = JSON.stringify([current, state.playing, state.canNext, repeat, shuffle, queue.length, sound.settings.enabled, state.error, state.buffering]);
+    const presentation = JSON.stringify([current, state.playing, state.canNext, repeat, shuffle, queue.length, queue[0], sound.settings.enabled, state.error, state.buffering]);
     updateSleep();
     if (presentation !== lastPresentation) {
       lastPresentation = presentation;
       updatePlaybackModes(); player();
     } else position();
-    if (dialog.open && $('dialog-title').textContent === 'Play queue' && (current !== previousCurrent || JSON.stringify(queue) !== previousQueue)) queueDialog();
+    if (changed && dialog.open && $('dialog-title').textContent === 'Play queue' && (current !== previousCurrent || JSON.stringify(queue) !== previousQueue)) queueDialog();
   };
   const shared = () => {
     if (!native.shared) return;

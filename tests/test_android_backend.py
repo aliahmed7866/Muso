@@ -89,6 +89,50 @@ class AndroidBackendTests(unittest.TestCase):
         self.assertTrue(archive.exists(), 'Native transfer manager owns staged archive lifetime')
         with self.assertRaises(ValueError): android_backend.preview_backup(str(Path(self.temp.name, 'outside.zip')))
 
+    def test_requested_queue_lookup_is_bounded_and_preserves_occurrences(self):
+        from contextlib import contextmanager
+        store = android_backend._store
+        saved = self.audio()
+        with store.db() as db:
+            filename = db.execute('SELECT filename FROM tracks WHERE id=?', (saved['id'],)).fetchone()[0]
+            db.executemany("INSERT INTO tracks(id,title,artist,filename,source,created) VALUES (?,?,?,?,?,?)",
+                           [(f'bulk-{i}', f'Track {i}', 'Artist', filename, 'local', i) for i in range(1005)])
+        queries = []
+        original_db = store.db
+        @contextmanager
+        def traced():
+            with original_db() as db:
+                db.set_trace_callback(queries.append)
+                yield db
+        with patch.object(store, 'db', traced):
+            requested = [f'bulk-{i}' for i in range(1005)] + ['missing', 'bulk-8']
+            output = json.loads(android_backend.items(json.dumps(requested)))
+        self.assertEqual(requested[:-2] + ['bulk-8'], [item['id'] for item in output])
+        selects = [q for q in queries if q.startswith('SELECT')]
+        self.assertEqual(2, len(selects))
+        self.assertTrue(all('WHERE id IN' in q for q in selects))
+        with self.assertRaises(ValueError): android_backend.items('[{}]')
+
+    def test_library_batches_playlist_members_without_changing_order(self):
+        from contextlib import contextmanager
+        store = android_backend._store
+        song = self.audio()['id']
+        with store.db() as db:
+            db.executemany('INSERT INTO playlists VALUES (?,?,?)', [(f'p{i}', f'List {i}', i) for i in range(200)])
+            db.executemany('INSERT INTO playlist_tracks VALUES (?,?,?)', [(f'p{i}', song, 0) for i in range(0,200,2)])
+        queries = []
+        original_db = store.db
+        @contextmanager
+        def traced():
+            with original_db() as db:
+                db.set_trace_callback(queries.append)
+                yield db
+        with patch.object(store, 'db', traced):
+            playlists = self.api('library')['data']['playlists']
+        self.assertEqual(200, len(playlists))
+        for i, playlist in enumerate(playlists): self.assertEqual([song] if i % 2 == 0 else [], playlist['tracks'])
+        self.assertEqual(1, sum(q.startswith('SELECT') and 'FROM playlist_tracks' in q for q in queries))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -14,6 +14,8 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
+import java.util.UUID
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
@@ -44,6 +46,13 @@ class PlaybackService : MediaSessionService() {
     private var lastPosition = 0L
     private var ticks = 0
     private var restoring = false
+    private val incarnation = UUID.randomUUID().toString()
+    private var timelineRevision = 0L
+    private val timelineKey: String get() = "$incarnation:$timelineRevision"
+    private var cachedIds: JSONArray? = null
+    private var savedQueue: String? = null
+    private var queueDirty = true
+    private val queuePrefs by lazy { getSharedPreferences("native-queue", MODE_PRIVATE) }
     private val prefs by lazy { getSharedPreferences("native-playback", MODE_PRIVATE) }
     private val tick = object : Runnable {
         override fun run() {
@@ -74,6 +83,9 @@ class PlaybackService : MediaSessionService() {
             setWakeMode(C.WAKE_MODE_LOCAL)
         }
         player.addListener(object : Player.Listener {
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                timelineRevision++; cachedIds = null; savedQueue = null; queueDirty = true
+            }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 if (!restoring) { counted = false; playedMs = 0; lastPosition = 0; errorMessage = "" }
                 persist()
@@ -108,9 +120,13 @@ class PlaybackService : MediaSessionService() {
             override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo, command: SessionCommand, args: Bundle): ListenableFuture<SessionResult> {
                 if (controller.packageName != packageName || command.customAction != COMMAND) return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
                 return try {
-                    val request = JSONObject(args.getString("json") ?: "{}")
+                    val token = args.getString("payload")
+                    val request = if (token != null) SessionPayloads.take(token) else JSONObject(args.getString("json") ?: "{}")
                     handle(request)
-                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS, Bundle().apply { putString("json", snapshot().toString()) }))
+                    val state = snapshot(request.optString("knownTimeline") != timelineKey)
+                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS, Bundle().apply {
+                        if (token != null) putString("payload", SessionPayloads.put(state)) else putString("json", state.toString())
+                    }))
                 } catch (_: Exception) { Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE)) }
             }
         }).build()
@@ -137,8 +153,7 @@ class PlaybackService : MediaSessionService() {
             "state" -> return
             "load" -> {
                 val items = parseItems(request.getJSONArray("items"))
-                val index = request.optInt("index", 0).takeIf { it in items.indices && items[it].mediaId == request.optString("current") }
-                    ?: items.indexOfLast { it.mediaId == request.optString("current") }
+                val index = requestedIndex(request, items)
                 require(index >= 0) { "Song unavailable" }
                 counted = false; playedMs = 0; lastPosition = 0; errorMessage = ""
                 player.setMediaItems(items, index, 0)
@@ -154,8 +169,7 @@ class PlaybackService : MediaSessionService() {
                 if (requested.isEmpty() && items.isNotEmpty()) {
                     player.setMediaItems(items, 0, 0); player.prepare()
                 }
-                val index = request.optInt("index", 0).takeIf { it in items.indices && items[it].mediaId == player.currentMediaItem?.mediaId }
-                    ?: items.indexOfLast { it.mediaId == player.currentMediaItem?.mediaId }
+                val index = requestedIndex(request, items)
                 if (index >= 0) {
                     val ids = items.map { it.mediaId }
                     val existing = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
@@ -173,10 +187,13 @@ class PlaybackService : MediaSessionService() {
             }
             "prune" -> {
                 val available = parseItems(request.getJSONArray("items")).map { it.mediaId }.toSet()
+                val checked = request.optJSONArray("ids")?.let { values -> (0 until values.length()).map { values.getString(it) }.toSet() }
+                    ?: (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }.toSet()
                 // Remove from the end so indexes remain stable. Media3 keeps the
                 // current position, or advances naturally if that song was deleted.
                 for (index in player.mediaItemCount - 1 downTo 0) {
-                    if (player.getMediaItemAt(index).mediaId !in available) player.removeMediaItem(index)
+                    val id = player.getMediaItemAt(index).mediaId
+                    if (id in checked && id !in available) player.removeMediaItem(index)
                 }
             }
             "play" -> {
@@ -206,6 +223,17 @@ class PlaybackService : MediaSessionService() {
         persist()
     }
 
+    private fun requestedIndex(request: JSONObject, items: List<MediaItem>): Int {
+        val current = request.optString("current")
+        val original = request.optJSONArray("ids")
+        val index = request.optInt("index", -1)
+        if (original != null && index in 0 until original.length() && original.optString(index) == current) {
+            val occurrence = (0..index).count { original.optString(it) == current }
+            return items.withIndex().filter { it.value.mediaId == current }.getOrNull(occurrence - 1)?.index ?: -1
+        }
+        return index.takeIf { it in items.indices && items[it].mediaId == current }
+            ?: items.indexOfLast { it.mediaId == current }
+    }
     private fun setRepeat(mode: Int) {
         player.repeatMode = when (mode) { 1 -> Player.REPEAT_MODE_ALL; 2 -> Player.REPEAT_MODE_ONE; else -> Player.REPEAT_MODE_OFF }
     }
@@ -228,37 +256,53 @@ class PlaybackService : MediaSessionService() {
             }
         }
     }
-    private fun snapshot(): JSONObject {
-        val all = JSONArray()
-        for (i in 0 until player.mediaItemCount) all.put(player.getMediaItemAt(i).mediaId)
-        return JSONObject().put("ids", all).put("index", player.currentMediaItemIndex.coerceAtLeast(0))
+    private fun snapshot(includeQueue: Boolean = true): JSONObject {
+        val state = JSONObject().put("timeline", timelineKey).put("index", player.currentMediaItemIndex.coerceAtLeast(0))
+        if (includeQueue) {
+            if (cachedIds == null) cachedIds = JSONArray((0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId })
+            state.put("ids", cachedIds)
+        }
+        return state
             .put("shuffle", shuffled).put("current", player.currentMediaItem?.mediaId ?: "")
             .put("position", player.currentPosition.coerceAtLeast(0) / 1000.0)
             .put("duration", if (player.duration > 0) player.duration / 1000.0 else 0)
             .put("canNext", player.hasNextMediaItem()).put("buffering", player.playbackState == Player.STATE_BUFFERING)
-            .put("playing", player.playWhenReady && player.playbackState != Player.STATE_ENDED && player.playbackState != Player.STATE_IDLE)
+            .put("playing", player.playWhenReady && player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE && player.playbackState != Player.STATE_ENDED && player.playbackState != Player.STATE_IDLE)
             .put("repeat", when (player.repeatMode) { Player.REPEAT_MODE_ALL -> 1; Player.REPEAT_MODE_ONE -> 2; else -> 0 }).put("sleepUntil", sleepUntil).put("sleepAfterSong", sleepAfterSong)
             .put("sound", sound).put("eqAvailable", equalizer != null).put("error", errorMessage)
     }
     private fun persist() {
         if (restoring || !::player.isInitialized) return
-        val saved = snapshot()
-        val items = JSONArray()
-        for (i in 0 until player.mediaItemCount) {
-            val item = player.getMediaItemAt(i)
-            items.put(JSONObject().put("id", item.mediaId).put("title", item.mediaMetadata.title)
-                .put("artist", item.mediaMetadata.artist).put("album", item.mediaMetadata.albumTitle)
-                .put("path", item.localConfiguration?.uri?.path))
+        val saved = snapshot(false).put("counted", counted)
+        val editor = prefs.edit().putString("state", saved.toString())
+        if (queueDirty) {
+            if (savedQueue == null) {
+                val items = JSONArray()
+                for (i in 0 until player.mediaItemCount) {
+                    val item = player.getMediaItemAt(i)
+                    items.put(JSONObject().put("id", item.mediaId).put("title", item.mediaMetadata.title)
+                        .put("artist", item.mediaMetadata.artist).put("album", item.mediaMetadata.albumTitle)
+                        .put("path", item.localConfiguration?.uri?.path))
+                }
+                savedQueue = items.toString()
+            }
+            queuePrefs.edit().putString("queue", savedQueue).apply()
+            editor.remove("queue")
+            queueDirty = false
         }
-        saved.put("items", items).put("counted", counted)
-        prefs.edit().putString("state", saved.toString()).apply()
+        editor.apply()
     }
+
     private fun restore() {
         restoring = true
         try {
             val saved = JSONObject(prefs.getString("state", "{}") ?: "{}")
             sound = saved.optJSONObject("sound") ?: JSONObject()
-            val savedItems = saved.optJSONArray("items") ?: JSONArray()
+            val savedItems = when {
+                queuePrefs.contains("queue") -> JSONArray(queuePrefs.getString("queue", "[]"))
+                prefs.contains("queue") -> JSONArray(prefs.getString("queue", "[]"))
+                else -> saved.optJSONArray("items") ?: JSONArray()
+            }
             val items = parseItems(savedItems)
             val current = saved.optString("current")
             val savedIndex = saved.optInt("index", -1)
@@ -266,14 +310,22 @@ class PlaybackService : MediaSessionService() {
             // the original timeline so a repeated entry still restores correctly.
             val occurrence = if (savedIndex in 0 until savedItems.length() && savedItems.getJSONObject(savedIndex).optString("id") == current)
                 (0..savedIndex).count { savedItems.getJSONObject(it).optString("id") == current } else 1
-            val index = items.withIndex().filter { it.value.mediaId == current }.getOrNull(occurrence - 1)?.index
+            var index = items.withIndex().filter { it.value.mediaId == current }.getOrNull(occurrence - 1)?.index
                 ?: items.indexOfFirst { it.mediaId == current }
+            val currentSurvived = index >= 0
+            if (index < 0 && items.isNotEmpty()) {
+                val availableIds = items.map { it.mediaId }.toSet()
+                val nextId = ((savedIndex + 1).coerceAtLeast(0) until savedItems.length()).map { savedItems.getJSONObject(it).optString("id") }
+                    .firstOrNull { it in availableIds }
+                index = items.indexOfFirst { it.mediaId == nextId }.coerceAtLeast(0)
+            }
             if (index >= 0) {
-                player.setMediaItems(items, index, (saved.optDouble("position", 0.0) * 1000).toLong().coerceAtLeast(0))
+                val position = if (currentSurvived) (saved.optDouble("position", 0.0) * 1000).toLong().coerceAtLeast(0) else 0L
+                player.setMediaItems(items, index, position)
                 player.prepare() // Never autoplay after process death or a force stop.
             }
             shuffled = saved.optBoolean("shuffle")
-            counted = saved.optBoolean("counted")
+            counted = currentSurvived && saved.optBoolean("counted")
             setRepeat(saved.optInt("repeat"))
             sleepUntil = saved.optLong("sleepUntil").takeIf { it > System.currentTimeMillis() } ?: 0
             sleepAfterSong = saved.optBoolean("sleepAfterSong")

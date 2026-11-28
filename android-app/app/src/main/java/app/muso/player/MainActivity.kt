@@ -177,6 +177,7 @@ class MainActivity : ComponentActivity() {
                         catch (error: Exception) { AudioImportManager.failed(error); throw error }
                     }
                     "dismiss" -> AudioImportManager.dismiss()
+                    "cancel" -> AudioImportManager.cancel()
                     else -> error("Unknown audio import action")
                 }
                 reply(id, AudioImportManager.status())
@@ -203,6 +204,11 @@ class MainActivity : ComponentActivity() {
             } catch (error: Exception) { fail(id, error) }
             return
         }
+        if (action == "playback" && args.optString("op") == "prune") {
+            // Check only the queue, even when the library contains more than 10,000 songs.
+            val player = controller
+            args.put("ids", JSONArray((0 until (player?.mediaItemCount ?: 0)).map { player!!.getMediaItemAt(it).mediaId }))
+        }
         val executor = if (action == "playback") EmbeddedEngine.commands else EmbeddedEngine.io
         executor.execute {
             try {
@@ -216,13 +222,19 @@ class MainActivity : ComponentActivity() {
                         runOnUiThread {
                             val player = controller
                             if (player == null) { fail(id, IllegalStateException("Player is starting")); return@runOnUiThread }
-                            val result = player.sendCustomCommand(SessionCommand(PlaybackService.COMMAND, Bundle.EMPTY), Bundle().apply { putString("json", args.toString()) })
+                            val token = try { SessionPayloads.put(args) } catch (error: Exception) { fail(id, error); return@runOnUiThread }
+                            val result = try {
+                                player.sendCustomCommand(SessionCommand(PlaybackService.COMMAND, Bundle.EMPTY), Bundle().apply { putString("payload", token) })
+                            } catch (error: Exception) { SessionPayloads.discard(token); fail(id, error); return@runOnUiThread }
                             result.addListener({
                                 try {
                                     val response = result.get()
                                     if (response.resultCode != 0) error("Playback command failed")
-                                    reply(id, JSONObject(response.extras.getString("json") ?: "{}"))
+                                    val output = response.extras.getString("payload")?.let { SessionPayloads.take(it) }
+                                        ?: JSONObject(response.extras.getString("json") ?: "{}")
+                                    reply(id, output)
                                 } catch (error: Exception) { fail(id, error) }
+                                finally { SessionPayloads.discard(token) }
                             }, ContextCompat.getMainExecutor(this))
                         }
                     }

@@ -1,4 +1,4 @@
-# Muso Android 0.4 — playback and import refinement
+# Muso Android 0.5 — playback and import refinement
 
 This APK bundles the existing Muso interface and Flask library logic in the app with Chaquopy. Requests run in process: **no Termux, localhost server, port, shell or separate installation is required**. Native Media3 ExoPlayer and a MediaSessionService own audio playback, the queue, media notification, Bluetooth transport, audio focus, headphones disconnect handling, sleep timers and listening counts. Closing/recreating the screen does not own or stop music.
 
@@ -63,3 +63,17 @@ The release APK must be signed with the same protected keystore for every update
 Music, playlists and listening history stay in private app storage. There is no telemetry or advertising SDK. Online search/import contacts the source services the user chooses. Android cloud backup is disabled for this app. The WebView loads only a bundled origin, denies file/content access and external subresources, uses an origin-restricted main-frame message bridge, and hands external web links to the browser. Backend methods are bounded; native file paths are resolved from the library, not accepted from page input. Downloaded source scripts run in an isolated JS process without app APIs.
 
 Validation includes existing backend/browser tests, Android bridge DOM tests, migration round trips and hostile archive paths, and device tests for the bundled UI, import/database integration, real native playback, background next-track progression, Activity recreation, seeking, repeat and timed pause. See the exact workflow result for the tested commit; an APK build alone is not evidence of device test success.
+
+
+## 0.5 large-library refinement
+
+This release builds on 0.4 (`ac833b68`), including its Back-navigation review, ordered native commands, missing-file skipping, durable imports and preserved backup selection. The merged Termux service-control fixes remain intact.
+
+- Song lists initially render 150 rows and add more on request. Search, Play all and Select matching still operate on the complete filtered collection. Searching ignores accents/diacritics. Loading more preserves playback and the current selection.
+- Refresh validates only the native queue; a library containing more than 10,000 songs can now open normally. The queue still has an explicit 10,000-song limit, reported immediately.
+- Large queue requests/results stay inside the app process using expiring, single-use references across the MediaSession boundary. Unchanged playback polls omit the queue, and position checkpoints are stored separately from queue metadata.
+- Queue resolution fetches requested tracks in bounded SQL batches, and library reads load all playlist memberships in one query. Queue selection retains the correct occurrence when earlier files disappear.
+- If the last-played file vanishes while the service is stopped, the surviving queue restores paused at the next available song. Existing 0.3/0.4 playback state is migrated without changing the library.
+- Phone audio import has a Stop import button. It stops copying cooperatively and retains completed imports and the original source files. A file already being committed is allowed to finish safely.
+
+Regression coverage includes a 12,004-song library, search beyond rendered rows, complete bulk selection, filtered playback, queue limits, compact-state identity, a queue request larger than 1 MB, cancellation, and migration of legacy playback state with a missing current file. The original browser sound/crossfade, Android playback, Termux service controls, backup and transfer suites remain enabled.

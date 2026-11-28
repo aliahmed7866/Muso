@@ -38,6 +38,7 @@ jobs:
         run: |
           node tests/android-bridge.cjs
           node tests/android-dom.cjs
+          node tests/library-scale.cjs
       - name: Chromium playback and responsive layouts
         env:
           MUSO_TEST_SCREENSHOT_DIR: screenshots
