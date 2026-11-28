@@ -69,7 +69,7 @@
     },
     sync(current, queue, history, repeat, shuffle) {
       if (!current && !queue.length) return;
-      native.command('queue', {current, ids: [...history, ...(current ? [current] : []), ...queue], index: history.length, repeat, shuffle}).catch(error => {
+      native.command('queue', {current, expectedIndex: native.state.current === current ? native.state.index : undefined, ids: [...history, ...(current ? [current] : []), ...queue], index: history.length, repeat, shuffle}).catch(error => {
         window.dispatchEvent(new CustomEvent('muso-native-error', {detail: error.message}));
       });
     },

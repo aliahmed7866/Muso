@@ -72,6 +72,7 @@ This release builds on 0.4 (`ac833b68`), including its Back-navigation review, o
 - Library, queue and playlist-edit lists initially render 150 rows and add more on request. Search, Play all and Select matching still operate on the complete filtered collection. Searching ignores accents/diacritics. Loading more preserves playback and the current selection.
 - Refresh validates only the native queue; a library containing more than 10,000 songs can now open normally. The queue still has an explicit 10,000-song limit, reported immediately.
 - Large queue requests/results stay inside the app process using expiring, single-use references across the MediaSession boundary. Unchanged playback polls omit the queue, and position checkpoints are stored separately from queue metadata.
+- Repeat changes are independent commands, so tapping Next and Repeat quickly cannot overwrite the queue. Stale queue edits also check the current occurrence of repeated songs.
 - Queue resolution fetches requested tracks in bounded SQL batches, and library reads load all playlist memberships in one query. Queue selection retains the correct occurrence when earlier files disappear.
 - If the last-played file vanishes while the service is stopped, the surviving queue restores paused at the next available song. Existing 0.3/0.4 playback state is migrated without changing the library.
 - Phone audio import has a Stop import button. It stops copying cooperatively and retains completed imports and the original source files. A file already being committed is allowed to finish safely.

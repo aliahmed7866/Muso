@@ -1695,7 +1695,8 @@ function setRepeat(mode) {
   if (fadeRequest) cancelTransition();
   repeat = mode;
   updatePlaybackModes();
-  savePlayback();
+  if (native) native.command('repeat', {mode}).catch(error => toast(error.message));
+  else savePlayback();
 }
 $('repeat').onclick = () => {
   const options = node('div', undefined, 'stack');

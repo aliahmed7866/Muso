@@ -312,6 +312,11 @@ class AndroidPlayerTest {
             // A repeated song must restore its exact occurrence, not the first matching ID.
             val repeated = JSONArray().put(items.getJSONObject(1)).put(items.getJSONObject(0)).put(items.getJSONObject(1))
             command(JSONObject().put("op", "load").put("items", repeated).put("current", id2).put("index", 2))
+            command(JSONObject().put("op", "queue").put("items", JSONArray().put(items.getJSONObject(1))).put("current", id2).put("index", 0).put("expectedIndex", 0))
+            assertEquals(3, state().getJSONArray("ids").length())
+            assertEquals(2, state().getInt("index"))
+            command(JSONObject().put("op", "repeat").put("mode", 1))
+            assertEquals(1, state().getInt("repeat"))
             command(JSONObject().put("op", "pause"))
             command(JSONObject().put("op", "seek").put("seconds", 7))
             assertEquals(2, state().getInt("index"))

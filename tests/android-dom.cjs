@@ -64,6 +64,7 @@ async function until(predicate) {
               state.index=Math.max(0,state.ids.indexOf(current));state.current=state.ids[state.index]||'';
             }
             state.canNext=state.index+1<state.ids.length;
+            if (args.op === 'repeat') state.repeat=args.mode;
             if (args.op === 'pause') state.playing=false;
             if (args.op === 'play') state.playing=true;
             if (args.op === 'seek') state.position=args.seconds;
@@ -75,7 +76,7 @@ async function until(predicate) {
         } catch (e) {w.MusoAndroid.resolve(id,null,e.message);}
       },1);
     }};
-    for (const file of ['android.js','sound.js','app.js']) w.eval(fs.readFileSync(path.join(__dirname,'../static',file),'utf8') + (file === 'app.js' ? '\nwindow.testQueue = addToQueue;' : '')); 
+    for (const file of ['android.js','sound.js','app.js']) w.eval(fs.readFileSync(path.join(__dirname,'../static',file),'utf8') + (file === 'app.js' ? '\nwindow.testQueue = addToQueue; window.testRepeat = setRepeat;' : '')); 
     await until(() => d.querySelectorAll('.track').length === 4);
     assert.equal(d.getElementById('install').hidden,true);
     const click = async text => { const el=[...d.querySelectorAll('button')].find(b=>(b.getAttribute('aria-label')||b.textContent)===text);assert.ok(el,text);el.click();await wait(30);};
@@ -171,7 +172,13 @@ async function until(predicate) {
     await until(()=>d.querySelector('.transfer-live').textContent.includes('Retry import safely'));
     await click('Retry import safely');
     assert.equal(d.querySelector('.transfer-live progress').value,1);
-    console.log('PASS: Android Back, library hierarchy and playback preservation; transfer preview, explicit start, progress, reconnect, results and retry; native bridge, full library, controls, queue, background state reconciliation, no web audio, refresh preservation');
+    await w.MusoAndroid.command('load',{current:'0',ids:['0','1','2'],index:0,repeat:0,shuffle:false});
+    const skipping=w.MusoAndroid.command('next');
+    w.testRepeat(2);
+    await skipping;
+    await until(()=>state.current==='1'&&state.repeat===2);
+    assert.deepEqual(state.ids,['0','1','2'],'Rapid repeat changes must not rewrite a pre-skip queue');
+    console.log('PASS: Next + repeat race;  Android Back, library hierarchy and playback preservation; transfer preview, explicit start, progress, reconnect, results and retry; native bridge, full library, controls, queue, background state reconciliation, no web audio, refresh preservation');
   } catch (error) {console.error(logs);throw error;}
   finally {dom?.window.close();server.kill('SIGTERM');}
 })().catch(error=>{console.error(error);process.exitCode=1;});

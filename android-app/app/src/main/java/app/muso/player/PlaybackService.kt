@@ -165,6 +165,7 @@ class PlaybackService : MediaSessionService() {
                 // A delayed UI update must never undo a native background transition.
                 val requested = request.optString("current")
                 if ((player.currentMediaItem?.mediaId ?: "") != requested) return
+                if (requested.isNotEmpty() && request.has("expectedIndex") && request.optInt("expectedIndex", -1) != player.currentMediaItemIndex) return
                 val items = parseItems(request.getJSONArray("items"))
                 if (requested.isEmpty() && items.isNotEmpty()) {
                     player.setMediaItems(items, 0, 0); player.prepare()
@@ -202,6 +203,7 @@ class PlaybackService : MediaSessionService() {
                 errorMessage = ""; player.play()
             }
             "pause" -> player.pause()
+            "repeat" -> setRepeat(request.optInt("mode"))
             "seek" -> player.seekTo((request.optDouble("seconds", 0.0).coerceAtLeast(0.0) * 1000).toLong())
             "next" -> if (player.hasNextMediaItem()) {
                 player.seekToNextMediaItem()
