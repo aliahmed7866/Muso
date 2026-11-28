@@ -153,7 +153,19 @@ class AndroidPlayerTest {
             command(JSONObject().put("op", "sleep").put("until", System.currentTimeMillis() + 1000))
             waitFor { !state().getBoolean("playing") }
             assertEquals(0L, state().getLong("sleepUntil"))
-            main { controller.release() }
+            // Transport moves through the native timeline without starting paused audio.
+            command(JSONObject().put("op", "seek").put("seconds", 0))
+            command(JSONObject().put("op", "previous"))
+            assertEquals(id1, state().getString("current"))
+            assertFalse(state().getBoolean("playing"))
+            command(JSONObject().put("op", "next"))
+            assertEquals(id2, state().getString("current"))
+            assertFalse(state().getBoolean("playing"))
+            command(JSONObject().put("op", "queue").put("items", items).put("current", id2).put("repeat", 1))
+            assertTrue(state().getBoolean("canNext"))
+            command(JSONObject().put("op", "next"))
+            assertEquals(id1, state().getString("current"))
+            assertFalse(state().getBoolean("playing"))
             onWebView().withElement(findElement(Locator.ID, "close")).perform(webClick())
             onWebView().withElement(findElement(Locator.ID, "add")).perform(webClick())
             onWebView().withElement(findElement(Locator.XPATH, "//button[text()='Transfer & backup']")).perform(webClick())
@@ -171,6 +183,17 @@ class AndroidPlayerTest {
             TransferManager.select(context, Uri.fromFile(source))
             waitFor { TransferManager.status().optString("phase") == "ready" }
             assertEquals(2, TransferManager.status().getJSONObject("preview").getInt("tracks"))
+            TransferManager.beginPicker("import")
+            TransferManager.cancelled()
+            assertEquals("ready", TransferManager.status().getString("phase"))
+            assertEquals(2, TransferManager.status().getJSONObject("preview").getInt("tracks"))
+            val invalid = File(context.filesDir, "invalid.zip").apply { writeText("not a backup") }
+            TransferManager.beginPicker("import")
+            TransferManager.select(context, Uri.fromFile(invalid))
+            waitFor { TransferManager.status().optString("phase") == "ready" }
+            assertTrue(TransferManager.status().getString("message").contains("previous backup"))
+            assertTrue(TransferManager.status().getBoolean("canRetry"))
+            invalid.delete()
             scenario.recreate()
             waitFor {
                 try {
@@ -212,6 +235,57 @@ class AndroidPlayerTest {
             assertTrue(output.length() > 0)
             java.util.zip.ZipFile(output).use { assertNotNull(it.getEntry("muso-backup.json")) }
             source.delete(); tool.delete(); output.delete()
+            // The picker result still works after its originating Activity has gone.
+            val phone = wav("From phone", 2, 440.0)
+            AudioImportManager.beginPicker()
+            scenario.recreate()
+            AudioImportManager.select(context, listOf(Uri.fromFile(phone)))
+            waitFor { AudioImportManager.status().optString("phase") == "done" }
+            assertEquals(1, AudioImportManager.status().getInt("duplicates"))
+            assertEquals(0, AudioImportManager.status().getJSONArray("errors").length())
+            assertTrue(phone.exists()) // The user's source is never moved or deleted.
+            waitFor {
+                try {
+                    onWebView().withElement(findElement(Locator.ID, "status")).check(webMatches(getText(), containsString("On this device")))
+                    true
+                } catch (_: Throwable) { false }
+            }
+            onWebView().withElement(findElement(Locator.ID, "add")).perform(webClick())
+            waitFor {
+                try {
+                    onWebView().withElement(findElement(Locator.ID, "audio-import-status")).check(webMatches(getText(), containsString("1 already saved")))
+                    true
+                } catch (_: Throwable) { false }
+            }
+            screenshot("audio-import-result", scenario)
+            phone.delete()
+            // Pruning a deleted song preserves the remaining native queue and pause state.
+            command(JSONObject().put("op", "prune").put("items", JSONArray().put(items.getJSONObject(1))))
+            assertEquals(id2, state().getString("current"))
+            assertEquals(1, state().getJSONArray("ids").length())
+            assertFalse(state().getBoolean("playing"))
+            // A repeated song must restore its exact occurrence, not the first matching ID.
+            val repeated = JSONArray().put(items.getJSONObject(1)).put(items.getJSONObject(0)).put(items.getJSONObject(1))
+            command(JSONObject().put("op", "load").put("items", repeated).put("current", id2).put("index", 2))
+            command(JSONObject().put("op", "pause"))
+            command(JSONObject().put("op", "seek").put("seconds", 7))
+            assertEquals(2, state().getInt("index"))
+            scenario.close()
+            main { controller.release(); context.stopService(android.content.Intent(context, PlaybackService::class.java)) }
+            @Suppress("DEPRECATION")
+            fun serviceRunning() = context.getSystemService(android.app.ActivityManager::class.java).getRunningServices(Int.MAX_VALUE)
+                .any { it.service.className == PlaybackService::class.java.name }
+            waitFor { !serviceRunning() }
+            val restoredFuture = main { MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java))).buildAsync() }
+            val restoredController = restoredFuture.get(30, TimeUnit.SECONDS)
+            try {
+                val response = main { restoredController.sendCustomCommand(SessionCommand(PlaybackService.COMMAND, Bundle.EMPTY), Bundle().apply { putString("json", "{\"op\":\"state\"}") }) }.get(15, TimeUnit.SECONDS)
+                val resumed = JSONObject(response.extras.getString("json")!!)
+                assertEquals(2, resumed.getInt("index"))
+                assertEquals(id2, resumed.getString("current"))
+                assertTrue(resumed.getDouble("position") >= 7)
+                assertFalse(resumed.getBoolean("playing"))
+            } finally { main { restoredController.release(); context.stopService(android.content.Intent(context, PlaybackService::class.java)) } }
         } finally { scenario.close() }
     }
 }

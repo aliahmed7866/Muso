@@ -43,10 +43,23 @@ object TransferManager {
     @Synchronized fun status(): JSONObject = JSONObject(state.toString()).put("canRetry", archive.isFile && state.optString("kind") == "import")
     @Synchronized fun beginPicker(kind: String) {
         check(state.optString("phase") !in active) { "A transfer is already in progress" }
-        state = JSONObject().put("phase", "choosing").put("kind", kind).put("message", "Choose a file location…")
+        val previous = JSONObject(state.toString())
+        previous.remove("previous")
+        state = JSONObject().put("phase", "choosing").put("kind", kind).put("message", "Choose a file location…").put("previous", previous)
         persist()
     }
-    @Synchronized fun cancelled() { update("idle", "File selection cancelled.") }
+    @Synchronized fun cancelled() {
+        state = state.optJSONObject("previous") ?: JSONObject().put("phase", "idle").put("message", "File selection cancelled.")
+        persist()
+    }
+    @Synchronized private fun selectionFailed(error: Exception) {
+        val previous = state.optJSONObject("previous")
+        if (archive.isFile && previous?.optString("kind") == "import") {
+            state = previous
+            state.put("message", "Could not open the replacement backup. Your previous backup is still selected. ${error.message ?: ""}")
+            persist()
+        } else failed(error)
+    }
     @Synchronized fun failed(error: Exception) { update("error", error.message ?: "Transfer could not finish. Please try again.") }
     @Synchronized fun discard() {
         check(state.optString("phase") !in active) { "Wait for this transfer to finish" }
@@ -71,7 +84,6 @@ object TransferManager {
                     if (it.moveToFirst()) { name = it.getString(0) ?: name; if (!it.isNull(1)) size = it.getLong(1) }
                 }
                 check(size <= 10L * 1024 * 1024 * 1024) { "Backup exceeds the 10 GB limit" }
-                archive.delete()
                 check(size + 100L * 1024 * 1024 < folder!!.usableSpace) { "Not enough free storage to read this backup" }
                 update("reading", "Reading $name…", JSONObject().put("filename", name).put("totalBytes", size))
                 val input = app.contentResolver.openInputStream(uri) ?: error("Could not open the selected file")
@@ -91,8 +103,9 @@ object TransferManager {
                 val backend = EmbeddedEngine.start(app).get()
                 val preview = JSONObject(backend.callAttr("preview_backup", temp.absolutePath).toString())
                 check(temp.renameTo(archive)) { "Could not stage the backup" }
+                synchronized(this) { state.remove("previous") }
                 update("ready", "Review your backup before importing.", JSONObject().put("preview", preview))
-            } catch (error: Exception) { temp.delete(); failed(error) }
+            } catch (error: Exception) { temp.delete(); selectionFailed(error) }
         }
     }
     @Synchronized fun importSelected(context: Context) {

@@ -70,6 +70,7 @@ ThreadingHTTPServer(('127.0.0.1', int(os.environ['MUSO_PORT'])), Handler).serve_
             sock.bind(('127.0.0.1', 0))
             self.port = sock.getsockname()[1]
         self.env = dict(os.environ, PREFIX=str(self.prefix), HOME=str(self.home),
+                        SVDIR=str(self.prefix / 'var/service'),
                         PATH=str(self.bin) + os.pathsep + os.environ['PATH'],
                         MUSO_PORT=str(self.port), MUSO_DATA_DIR=str(root / 'music data'))
         self.addCleanup(self.cleanup_processes)
@@ -78,6 +79,7 @@ ThreadingHTTPServer(('127.0.0.1', int(os.environ['MUSO_PORT'])), Handler).serve_
         other.mkdir(parents=True)
         self.write_executable(other / 'run', '#!/bin/sh\nexec sleep 3600\n')
         self.other = other
+        subprocess.run([str(self.bin / 'service-daemon'), 'start'], env=self.env, check=True)
         hooks = self.home / '.termux/boot'
         hooks.mkdir(parents=True)
         (hooks / 'akhlaq').write_text('user owned boot hook\n')
@@ -98,7 +100,7 @@ ThreadingHTTPServer(('127.0.0.1', int(os.environ['MUSO_PORT'])), Handler).serve_
         subprocess.run([str(self.bin / 'sv'), 'force-stop', str(self.other)], env=self.env,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
         for service in (self.service, self.other):
-            subprocess.run([str(self.bin / 'sv'), 'exit', str(service)], env=self.env,
+            subprocess.run([str(self.bin / 'sv'), '-w', '5', 'shutdown', str(service)], env=self.env,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
 
     def command(self, *args, check=True, env=None):
@@ -126,6 +128,8 @@ ThreadingHTTPServer(('127.0.0.1', int(os.environ['MUSO_PORT'])), Handler).serve_
     def test_install_recovery_hooks_stop_and_idempotent_repair(self):
         self.command('install')
         self.wait_for(lambda: self.health())
+        self.wait_for(lambda: (self.other / 'supervise/pid').exists() and
+                      (self.other / 'supervise/pid').read_text().strip())
         other_pid = (self.other / 'supervise/pid').read_bytes()
         before = self.health()['pid']
         os.kill(before, signal.SIGKILL)
@@ -139,6 +143,8 @@ ThreadingHTTPServer(('127.0.0.1', int(os.environ['MUSO_PORT'])), Handler).serve_
         self.assertEqual((self.home / '.termux/boot/akhlaq').read_text(), 'user owned boot hook\n')
         self.command('stop')
         self.assertIsNone(self.health())
+        self.command('install')
+        self.assertIsNone(self.health(), 'Reinstall must preserve Off')
         self.command('auto')
         time.sleep(.3)
         self.assertIsNone(self.health(), 'Explicit stop must survive startup hooks')
@@ -166,4 +172,13 @@ ThreadingHTTPServer(('127.0.0.1', int(os.environ['MUSO_PORT'])), Handler).serve_
         result = self.command('install', check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual((self.service / 'run').read_text(), 'leave me alone')
-        self.assertFalse((self.prefix / 'daemon-calls').exists())
+        self.assertEqual((self.prefix / 'daemon-calls').read_text(), 'start\n')
+
+    def test_first_supervisor_install_preserves_hub_off(self):
+        self.command('install', env={**self.env, 'MUSO_INSTALL_PAUSED': '1'})
+        self.assertTrue((self.service / 'down').exists())
+        self.assertIsNone(self.health())
+        self.command('auto')
+        self.assertIsNone(self.health())
+        self.command('start')
+        self.wait_for(lambda: self.health())

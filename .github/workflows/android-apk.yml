@@ -2,7 +2,7 @@ name: Muso Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [feature/android-offline-apk]
+    branches: [feature/android-offline-apk, refine/android-0.4]
     paths: ['android-app/**', 'static/**', 'templates/**', 'termux/export-android.py', '*.py', '.github/workflows/android-apk.yml']
 permissions:
   contents: read
@@ -62,6 +62,7 @@ jobs:
             cd android-app && gradle :app:connectedDebugAndroidTest --stacktrace
             mkdir -p android-app/screenshots && adb pull /sdcard/Download/muso-library.png android-app/screenshots/library.png && adb pull /sdcard/Download/muso-now-playing.png android-app/screenshots/now-playing.png
             adb pull /sdcard/Download/muso-transfer-guide.png android-app/screenshots/transfer-guide.png && adb pull /sdcard/Download/muso-transfer-preview.png android-app/screenshots/transfer-preview.png && adb pull /sdcard/Download/muso-transfer-result.png android-app/screenshots/transfer-result.png
+            adb pull /sdcard/Download/muso-audio-import-result.png android-app/screenshots/audio-import-result.png
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -2,13 +2,15 @@
 // Only injected by the APK. The website keeps its existing browser audio engine.
 (() => {
   if (!window.MusoBridge) return;
-  let sequence = 0, busy = 0, polling = false, lastError = '';
+  let sequence = 0, busy = 0, polling = false, lastError = '', generation = 0;
+  let commandTail = Promise.resolve();
   const pending = new Map();
   const call = (action, args = {}) => new Promise((resolve, reject) => {
     const id = String(++sequence);
     const timer = setTimeout(() => { pending.delete(id); reject(new Error('Muso is taking longer than expected. Please retry.')); }, ['import', 'backup'].includes(action) ? 3600000 : 30000);
     pending.set(id, {resolve, reject, timer});
-    window.MusoBridge.postMessage(JSON.stringify({id, action, args}));
+    try { window.MusoBridge.postMessage(JSON.stringify({id, action, args})); }
+    catch (error) { clearTimeout(timer); pending.delete(id); reject(error); }
   });
   const native = window.MusoAndroid = {
     state: {}, onState: null, shared: '',
@@ -23,13 +25,25 @@
       if (result.status >= 400) throw new Error(result.data?.error || 'Muso could not complete that action.');
       return result.data;
     },
-    async command(op, args = {}) {
+    command(op, args = {}) {
+      const revision = ++generation;
+      const request = JSON.parse(JSON.stringify({op, ...args}));
       busy++;
-      try {
-        const state = await call('playback', {op, ...args});
-        native.accept(state);
-        return state;
-      } finally { busy--; }
+      const operation = commandTail.then(async () => {
+        try {
+          const state = await call('playback', request);
+          if (revision === generation) native.accept(state);
+          return state;
+        } catch (error) {
+          // Reconcile a failed optimistic edit without replaying the mutation.
+          if (revision === generation) {
+            try { const state = await call('playback', {op: 'state'}); if (revision === generation) native.accept(state); } catch {}
+          }
+          throw error;
+        } finally { busy--; }
+      });
+      commandTail = operation.catch(() => {});
+      return operation;
     },
     accept(state) {
       native.state = state;
@@ -43,7 +57,8 @@
     async poll() {
       if (busy || polling || document.visibilityState === 'hidden') return;
       polling = true;
-      try { const state = await call('playback', {op: 'state'}); if (!busy) native.accept(state); }
+      const revision = generation;
+      try { const state = await call('playback', {op: 'state'}); if (!busy && revision === generation) native.accept(state); }
       catch (error) { window.dispatchEvent(new CustomEvent('muso-native-error', {detail: error.message})); }
       finally { polling = false; }
     },
@@ -72,7 +87,7 @@
         gain() {}
       }();
     },
-    importAudio: () => call('import'),
+    importAudio: (op = 'choose') => call('import', {op}),
     transfer: (op, args = {}) => call('transfer', {op, ...args})
   };
   setInterval(() => native.onState && native.poll(), 500);

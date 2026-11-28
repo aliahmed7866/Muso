@@ -171,6 +171,14 @@ class PlaybackService : MediaSessionService() {
                 shuffled = request.optBoolean("shuffle")
                 setRepeat(request.optInt("repeat"))
             }
+            "prune" -> {
+                val available = parseItems(request.getJSONArray("items")).map { it.mediaId }.toSet()
+                // Remove from the end so indexes remain stable. Media3 keeps the
+                // current position, or advances naturally if that song was deleted.
+                for (index in player.mediaItemCount - 1 downTo 0) {
+                    if (player.getMediaItemAt(index).mediaId !in available) player.removeMediaItem(index)
+                }
+            }
             "play" -> {
                 if (player.playbackState == Player.STATE_IDLE) player.prepare()
                 if (player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition()
@@ -178,8 +186,8 @@ class PlaybackService : MediaSessionService() {
             }
             "pause" -> player.pause()
             "seek" -> player.seekTo((request.optDouble("seconds", 0.0).coerceAtLeast(0.0) * 1000).toLong())
-            "next" -> if (player.hasNextMediaItem()) { player.seekToNextMediaItem(); player.play() }
-            "previous" -> { player.seekToPrevious(); player.play() }
+            "next" -> if (player.hasNextMediaItem()) player.seekToNextMediaItem()
+            "previous" -> player.seekToPrevious()
             "clear" -> { player.stop(); player.clearMediaItems() }
             "sound" -> { sound = request.getJSONObject("settings"); applySound() }
             "sleep" -> {
@@ -221,6 +229,7 @@ class PlaybackService : MediaSessionService() {
             .put("shuffle", shuffled).put("current", player.currentMediaItem?.mediaId ?: "")
             .put("position", player.currentPosition.coerceAtLeast(0) / 1000.0)
             .put("duration", if (player.duration > 0) player.duration / 1000.0 else 0)
+            .put("canNext", player.hasNextMediaItem()).put("buffering", player.playbackState == Player.STATE_BUFFERING)
             .put("playing", player.playWhenReady && player.playbackState != Player.STATE_ENDED && player.playbackState != Player.STATE_IDLE)
             .put("repeat", when (player.repeatMode) { Player.REPEAT_MODE_ALL -> 1; Player.REPEAT_MODE_ONE -> 2; else -> 0 }).put("sleepUntil", sleepUntil).put("sleepAfterSong", sleepAfterSong)
             .put("sound", sound).put("eqAvailable", equalizer != null).put("error", errorMessage)
@@ -244,7 +253,8 @@ class PlaybackService : MediaSessionService() {
             val saved = JSONObject(prefs.getString("state", "{}") ?: "{}")
             sound = saved.optJSONObject("sound") ?: JSONObject()
             val items = parseItems(saved.optJSONArray("items") ?: JSONArray())
-            val index = items.indexOfFirst { it.mediaId == saved.optString("current") }
+            val index = saved.optInt("index", -1).takeIf { it in items.indices && items[it].mediaId == saved.optString("current") }
+                ?: items.indexOfFirst { it.mediaId == saved.optString("current") }
             if (index >= 0) {
                 player.setMediaItems(items, index, (saved.optDouble("position", 0.0) * 1000).toLong().coerceAtLeast(0))
                 player.prepare() // Never autoplay after process death or a force stop.

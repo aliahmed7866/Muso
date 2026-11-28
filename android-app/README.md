@@ -1,6 +1,15 @@
-# Muso Android 0.3 — integrated library edition
+# Muso Android 0.4 — playback and import refinement
 
 This APK bundles the existing Muso interface and Flask library logic in the app with Chaquopy. Requests run in process: **no Termux, localhost server, port, shell or separate installation is required**. Native Media3 ExoPlayer and a MediaSessionService own audio playback, the queue, media notification, Bluetooth transport, audio focus, headphones disconnect handling, sleep timers and listening counts. Closing/recreating the screen does not own or stop music.
+
+## Changes in 0.4.0
+
+- Includes the November 28 Back-navigation review: sheets, selection, filters, and playlist hierarchy unwind before backgrounding the app.
+- Serializes native controls and rejects stale poll results. Failed queue edits reconcile against the native player without repeating the action.
+- Next/Previous keep paused playback paused; Repeat queue can wrap with the on-screen Next control. Removing a song prunes the native queue without throwing away the other entries. Restoring playback retains the exact occurrence of a repeated song.
+- Phone file imports now have application-owned progress, result details and duplicate counts. Reopening Add music reconnects after Activity recreation. Process interruption is reported with safe re-selection guidance. Imports keep the screen awake and check free space.
+- Cancelling or failing to select a replacement backup preserves the previous staged backup and preview.
+- Now Playing shows persistent playback errors with Retry, and buffering feedback. Track lookup uses an index and native position polls avoid rebuilding player artwork and controls every half-second.
 
 ## Included
 
@@ -31,7 +40,7 @@ Transfers preserve songs without re-encoding, playlists, likes and listening his
 
 ## Build and signing
 
-GitHub Actions → **Muso Android APK** on `feature/android-offline-apk` builds debug and unsigned release APKs, runs Android lint, then runs an API 35 emulator instrumentation test. The `muso-android-apks` artifact also contains `apksigner.jar`; the reports artifact contains device test reports and screenshots.
+GitHub Actions → **Muso Android APK** on `refine/android-0.4` (or `feature/android-offline-apk`) builds debug and unsigned release APKs, runs Android lint, then runs an API 35 emulator instrumentation test. The `muso-android-apks` artifact also contains `apksigner.jar`; the reports artifact contains device test reports and screenshots.
 
 Local build: JDK 17, Python 3.13, Gradle 8.13, Android SDK 35:
 

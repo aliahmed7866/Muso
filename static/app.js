@@ -25,7 +25,11 @@ recapMonth.setDate(1);
 const playbackKey = 'muso.playback.v1';
 const sleepKey = 'muso.sleep.v1';
 const trackOrder = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'});
-const trackById = id => tracks.find(track => track.id === id);
+let indexedTracks, trackIndex;
+const trackById = id => {
+  if (indexedTracks !== tracks) { indexedTracks = tracks; trackIndex = new Map(tracks.map(track => [track.id, track])); }
+  return trackIndex.get(id);
+};
 const time = value => Number.isFinite(value) ? Math.floor(value / 60) + ':' + String(Math.floor(value % 60)).padStart(2, '0') : '0:00';
 const totalTime = seconds => seconds >= 3600 ? `${Math.floor(seconds / 3600)}h ${Math.floor(seconds % 3600 / 60)}m`
   : seconds >= 60 ? `${Math.floor(seconds / 60)}m` : `${Math.floor(seconds)}s`;
@@ -202,7 +206,8 @@ $('refresh-library').addEventListener('click', async () => {
 
 async function refresh() {
   ({tracks, playlists, discovery: daily} = await api('library'));
-  if (current && !trackById(current)) {
+  if (native) await native.command('prune', {ids: tracks.map(track => track.id)});
+  if (!native && current && !trackById(current)) {
     cancelTransition();
     current = '';
     resumeAt = null;
@@ -898,13 +903,54 @@ async function importLink(url, job) {
   toast(result.message || 'Import queued');
 }
 
+let audioImportTimer, audioImportPolling, lastAudioImportRefresh = '';
+function renderAudioImport(state) {
+  const status = $('audio-import-status'), choose = $('choose-audio');
+  if (!status || !choose) return;
+  choose.disabled = ['choosing', 'importing'].includes(state.phase);
+  const signature = JSON.stringify(state);
+  if (status.dataset.state === signature) return;
+  status.dataset.state = signature;
+  status.replaceChildren(node('p', state.message || 'MP3, M4A, FLAC, WAV, OGG, Opus or AAC.', 'muted'));
+  if (state.phase === 'importing') {
+    const progress = node('progress');
+    progress.max = Math.max(1, state.total || 0); progress.value = state.completed || 0;
+    progress.setAttribute('aria-label', 'Audio import progress');
+    status.append(progress, node('small', `${state.completed || 0} of ${state.total || 0} files · keep Muso open. You can keep listening.`));
+  }
+  if (['done', 'interrupted', 'error'].includes(state.phase)) {
+    status.append(node('p', `${state.saved || 0} imported · ${state.duplicates || 0} already saved.`));
+    if (state.errors?.length) {
+      const details = node('details'), list = node('ul');
+      details.append(node('summary', `${state.errors.length} files need attention`));
+      state.errors.forEach(error => list.append(node('li', error))); details.append(list); status.append(details);
+    }
+    status.append(button('Dismiss import result', async () => renderAudioImport(await native.importAudio('dismiss'))));
+  }
+}
+function refreshAudioImport() {
+  if (!native) return Promise.resolve(null);
+  if (audioImportPolling) return audioImportPolling;
+  audioImportPolling = native.importAudio('status').then(async state => {
+    renderAudioImport(state);
+    const signature = `${state.job}:${state.saved}`;
+    if (state.saved > 0 && signature !== lastAudioImportRefresh) {
+      await refresh();
+      lastAudioImportRefresh = signature;
+    }
+    return state;
+  }).finally(() => { audioImportPolling = null; });
+  return audioImportPolling;
+}
+
 function addMusic() {
+  clearInterval(audioImportTimer);
   const label = node('label', 'Import audio files');
   const upload = node('input');
   upload.type = 'file';
   upload.multiple = true;
   upload.accept = '.mp3,.m4a,.flac,.wav,.ogg,.opus,.aac';
-  const status = node('p', 'MP3, M4A, FLAC, WAV, OGG, Opus or AAC.', 'muted');
+  const status = node(native ? 'div' : 'p', 'MP3, M4A, FLAC, WAV, OGG, Opus or AAC.', 'muted');
   upload.onchange = async () => {
     const files = [...upload.files];
     upload.disabled = true;
@@ -928,12 +974,15 @@ function addMusic() {
     try { await refresh(); } catch (error) { toast(error.message); }
   };
   if (native) {
-    label.replaceChildren(button('Choose audio files', async () => {
-      status.textContent = 'Choose files from your phone…';
-      const result = await native.importAudio();
-      status.textContent = `${result.saved} imported. ${result.duplicates} already saved. ${result.errors.join(' ')}`;
-      await refresh();
-    }, 'primary'));
+    const choose = button('Choose audio files', async () => {
+      choose.disabled = true;
+      try { renderAudioImport(await native.importAudio()); }
+      finally { await refreshAudioImport(); }
+    }, 'primary');
+    choose.id = 'choose-audio';
+    label.replaceChildren(choose);
+    status.id = 'audio-import-status';
+    status.setAttribute('role', 'status');
   } else label.append(upload);
   const content = node('div', undefined, 'stack');
   content.append(form('Music link', 'Paste a song link', 'Import link', url => importLink(url)),
@@ -941,6 +990,13 @@ function addMusic() {
     label, status);
   if (native) content.append(button('Transfer & backup', transferMusic, 'primary'), node('small', 'Bring your Termux library here, or save a backup of this app.'));
   modal('Add music', content);
+  if (native) {
+    refreshAudioImport().catch(error => toast(error.message));
+    audioImportTimer = setInterval(() => {
+      if (!dialog.open || $('dialog-title').textContent !== 'Add music') { clearInterval(audioImportTimer); return; }
+      refreshAudioImport().catch(error => toast(error.message));
+    }, 700);
+  }
 }
 
 let transferTimer;
@@ -1124,6 +1180,7 @@ async function poll() {
   if (importing) return;
   importing = true;
   try {
+    const phoneImport = await refreshAudioImport();
     const nextJobs = (await api('jobs')).jobs;
     const changed = JSON.stringify(nextJobs) !== JSON.stringify(jobs);
     jobs = nextJobs;
@@ -1136,7 +1193,9 @@ async function poll() {
     $('imports-badge').hidden = !(pending || attention);
     $('imports-badge').textContent = String(jobs.filter(job => ['queued','working','needs_match','failed'].includes(job.status)).length);
     $('imports-badge').setAttribute('aria-label', attention ? `${attention} imports need attention` : `${pending} pending imports`);
-    $('status').textContent = pending ? pending + ' pending · Imports' : '● On this device';
+    $('status').textContent = phoneImport?.phase === 'importing'
+      ? `Adding music · ${phoneImport.completed || 0}/${phoneImport.total || 0}`
+      : pending ? pending + ' pending · Imports' : '● On this device';
   } finally { importing = false; }
 }
 
@@ -1342,6 +1401,7 @@ function prepareTransition() {
 }
 
 function advance(ended = false) {
+  if (native) { native.command('next').catch(error => toast(error.message)); return; }
   if (ended && repeat === 2 && current) {
     counted = false;
     playedSeconds = 0;
@@ -1392,7 +1452,7 @@ function player() {
   $('play').setAttribute('aria-label', audio.paused ? 'Play' : 'Pause');
   $('queue').replaceChildren(icon('playlist'), node('span', queue.length ? 'Queue · ' + queue.length : 'Queue', 'queue-label'));
   $('queue').setAttribute('aria-label', queue.length ? `Play queue, ${queue.length} songs up next` : 'Play queue');
-  $('next').disabled = !queue.length;
+  $('next').disabled = native ? !native.state.canNext : !queue.length;
   $('prev').disabled = !current;
   updateNowPlaying();
   position();
@@ -1466,7 +1526,9 @@ function nowPlaying() {
   actions.append(button('Queue', queueDialog), identified(button('Sleep', () => $('sleep').click()), 'np-sleep'),
     identified(button('Sound', soundDialog), 'np-sound'), button('Song options', () => { const track = trackById(current); if (track) trackMenu(track); }));
   const next = identified(button('', queueDialog, 'up-next', 'View upcoming songs'), 'np-up-next');
-  content.append(cover, details, progress, controls, actions, next);
+  const notice = identified(node('div', undefined, 'playback-notice'), 'np-status');
+  notice.hidden = true; notice.setAttribute('role', 'status');
+  content.append(cover, details, notice, progress, controls, actions, next);
   modal('Now Playing', content);
   updateNowPlaying();
   position();
@@ -1478,10 +1540,15 @@ function updateNowPlaying() {
   coverArt($('np-cover'), track);
   $('np-title').textContent = track?.title || 'Ready when you are';
   $('np-artist').textContent = [track?.artist, track?.album].filter(Boolean).join(' · ') || 'Press play to start your queue';
+  const notice = $('np-status');
+  notice.hidden = !native || !native.state.error && !native.state.buffering;
+  notice.replaceChildren();
+  if (native?.state.error) notice.append(node('p', native.state.error), button('Retry playback', resumePlayback));
+  else if (native?.state.buffering) notice.append(node('p', 'Preparing audio…'));
   $('np-play').replaceChildren(icon(audio.paused ? 'play' : 'pause'));
   $('np-play').setAttribute('aria-label', audio.paused ? 'Play' : 'Pause');
   $('np-prev').disabled = !current;
-  $('np-next').disabled = !queue.length;
+  $('np-next').disabled = native ? !native.state.canNext : !queue.length;
   $('np-like').disabled = !track;
   $('np-like').classList.toggle('on', Boolean(track?.liked));
   $('np-like').setAttribute('aria-label', track?.liked ? 'Unlike current song' : 'Like current song');
@@ -1827,6 +1894,7 @@ function resumeAfterReload() {
 
 if (native) {
   $('install').hidden = true;
+  let lastPresentation = '';
   native.handleBack = () => {
     if (dialog.open) { dialog.close(); return true; }
     if (selecting) { selecting = false; selected.clear(); }
@@ -1856,7 +1924,12 @@ if (native) {
     sleepUntil = state.sleepUntil || 0;
     sleepAfterSong = Boolean(state.sleepAfterSong);
     sound.settings = {...MusoSound.defaults, ...state.sound, crossfade: 0};
-    updatePlaybackModes(); updateSleep(); player();
+    const presentation = JSON.stringify([current, state.playing, state.canNext, repeat, shuffle, queue.length, sound.settings.enabled, state.error, state.buffering]);
+    updateSleep();
+    if (presentation !== lastPresentation) {
+      lastPresentation = presentation;
+      updatePlaybackModes(); player();
+    } else position();
     if (dialog.open && $('dialog-title').textContent === 'Play queue' && (current !== previousCurrent || JSON.stringify(queue) !== previousQueue)) queueDialog();
   };
   const shared = () => {

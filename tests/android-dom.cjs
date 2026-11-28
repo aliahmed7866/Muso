@@ -26,7 +26,7 @@ async function until(predicate) {
     d.getElementById('dialog').close = function(){this.open=false;};
     const token = d.querySelector('meta[name=muso-token]').content;
     const calls = [];
-    let transfer = {phase:'idle'};
+    let transfer = {phase:'idle'}, phoneImport = {phase:'idle'};
     const state = {ids:[], index:0, current:'', position:0, duration:120, playing:false, repeat:0, shuffle:false, sound:{}, sleepUntil:0, sleepAfterSong:false};
     w.HTMLMediaElement.prototype.play = () => { throw new Error('Android must not play browser audio'); };
     w.MusoBridge = {postMessage(raw) {
@@ -37,6 +37,10 @@ async function until(predicate) {
           if (action === 'api') {
             const response = await fetch(url + '/api/' + args.path, {method:args.method, headers:{'X-Muso-Token':token,'Content-Type':'application/json'}, body:args.body ? JSON.stringify(args.body):undefined});
             result = {status:response.status, data:await response.json()};
+          } else if (action === 'import') {
+            if (args.op === 'choose') phoneImport = {phase:'choosing',message:'Choose audio files from your phone…'};
+            if (args.op === 'dismiss') phoneImport = {phase:'idle'};
+            result = phoneImport;
           } else if (action === 'transfer') {
             calls.push({action, ...args});
             if (args.op === 'choose') transfer = {phase:'ready', filename:'Termux.zip', preview:{tracks:100, playlists:4, liked:20, events:500, matches:2, bytes:10000, canImport:true}};
@@ -50,6 +54,13 @@ async function until(predicate) {
               state.repeat = args.repeat; state.shuffle = args.shuffle;
               if (args.op === 'load') {state.playing=true; state.position=0;}
             }
+            if (args.op === 'next' && state.index + 1 < state.ids.length) {state.index++;state.current=state.ids[state.index];state.position=0;}
+            if (args.op === 'prune') {
+              const current=state.current;
+              state.ids=state.ids.filter(id=>args.ids.includes(id));
+              state.index=Math.max(0,state.ids.indexOf(current));state.current=state.ids[state.index]||'';
+            }
+            state.canNext=state.index+1<state.ids.length;
             if (args.op === 'pause') state.playing=false;
             if (args.op === 'play') state.playing=true;
             if (args.op === 'seek') state.position=args.seconds;
@@ -114,7 +125,8 @@ async function until(predicate) {
     await click('Open Now Playing');
     assert.equal(d.getElementById('np-title').textContent,d.getElementById('now-title').textContent);
     d.getElementById('np-next').click();await until(()=>state.current!==playing);
-    assert.equal(calls.filter(x=>x.op==='load').at(-1).index,initialIndex+1);
+    assert.equal(calls.at(-1).op,'next');
+    assert.equal(state.index,initialIndex+1);
     // A transition made by the Android service is reflected without reloading the library.
     state.index=initialIndex+2;state.current=state.ids[state.index];state.position=19;
     await w.MusoAndroid.poll();
@@ -122,6 +134,17 @@ async function until(predicate) {
     assert.equal(d.getElementById('elapsed').textContent,'0:19');
     d.getElementById('dialog').close();
     await click('Add music');
+    await click('Choose audio files');
+    assert.equal(d.getElementById('choose-audio').disabled,true);
+    phoneImport = {phase:'importing',job:'phone-job',total:3,completed:1,saved:1,duplicates:0,errors:[],message:'Importing a song…'};
+    await until(()=>d.querySelector('#audio-import-status progress')?.value===1);
+    d.getElementById('dialog').close(); await click('Add music');
+    await until(()=>d.querySelector('#audio-import-status progress')?.value===1);
+    phoneImport = {phase:'done',job:'phone-job',total:3,completed:3,saved:2,duplicates:1,errors:['Broken file'],message:'Audio import finished.'};
+    await until(()=>d.getElementById('audio-import-status').textContent.includes('2 imported · 1 already saved'));
+    assert.equal(d.getElementById('choose-audio').disabled,false);
+    assert.ok(d.getElementById('audio-import-status').textContent.includes('Broken file'));
+    await click('Dismiss import result');
     await click('Transfer & backup');
     assert.ok(d.querySelector('.transfer-guide').textContent.includes('Save Termux export tool'));
     await click('Copy command');

@@ -7,7 +7,6 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
-import android.provider.OpenableColumns
 import android.view.View
 import android.webkit.*
 import android.widget.LinearLayout
@@ -27,8 +26,6 @@ import com.google.common.util.concurrent.ListenableFuture
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
-import java.io.File
-import java.util.UUID
 
 @androidx.media3.common.util.UnstableApi
 class MainActivity : ComponentActivity() {
@@ -37,55 +34,19 @@ class MainActivity : ComponentActivity() {
     private lateinit var root: LinearLayout
     private var controller: MediaController? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
-    private var importReply: String? = null
     private var destroyed = false
     private var pageReady = false
     private var sharedText: String? = null
     private val transferWake = object : Runnable {
         override fun run() {
             if (destroyed) return
-            root.keepScreenOn = TransferManager.status().optString("phase") in setOf("reading", "importing", "exporting", "saving")
+            root.keepScreenOn = TransferManager.status().optString("phase") in setOf("reading", "importing", "exporting", "saving") || AudioImportManager.status().optString("phase") == "importing"
             root.postDelayed(this, 1000)
         }
     }
     private val pickAudio = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        val id = importReply ?: return@registerForActivityResult
-        importReply = null
-        EmbeddedEngine.io.execute {
-            try {
-                val backend = EmbeddedEngine.start(this).get()
-                var saved = 0; var duplicates = 0
-                val errors = JSONArray()
-                for (uri in uris) {
-                    var file: File? = null
-                    try {
-                        val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                            if (it.moveToFirst()) it.getString(0) else null
-                        } ?: "audio"
-                        val ext = name.substringAfterLast('.', "").lowercase()
-                        require(ext in setOf("mp3", "m4a", "flac", "wav", "ogg", "opus", "aac")) { "Unsupported audio: $name" }
-                        val folder = File(filesDir, "library/imports").apply { mkdirs() }
-                        file = File(folder, "${UUID.randomUUID()}.$ext")
-                        contentResolver.openInputStream(uri)?.use { input ->
-                            file.outputStream().use { output ->
-                                val buffer = ByteArray(65536); var total = 0L
-                                while (true) {
-                                    val count = input.read(buffer)
-                                    if (count < 0) break
-                                    total += count
-                                    require(total <= 512L * 1024 * 1024) { "Selected file is too large" }
-                                    output.write(buffer, 0, count)
-                                }
-                            }
-                        } ?: error("Could not open $name")
-                        val result = JSONObject(backend.callAttr("import_file", file.absolutePath, name).toString())
-                        if (result.optBoolean("duplicate")) duplicates++ else saved++
-                    } catch (error: Exception) { errors.put(error.message ?: "Could not import audio") }
-                    finally { file?.delete() }
-                }
-                reply(id, JSONObject().put("saved", saved).put("duplicates", duplicates).put("errors", errors))
-            } catch (error: Exception) { fail(id, error) }
-        }
+        try { AudioImportManager.select(applicationContext, uris) }
+        catch (error: Exception) { AudioImportManager.failed(error) }
     }
 
     private val pickBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -102,6 +63,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         TransferManager.initialize(applicationContext)
+        AudioImportManager.initialize(applicationContext)
         window.statusBarColor = Color.rgb(16, 18, 24)
         window.navigationBarColor = Color.rgb(16, 18, 24)
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.rgb(16, 18, 24)) }
@@ -184,6 +146,7 @@ class MainActivity : ComponentActivity() {
                     controllerFuture = future
                     future.addListener({
                         try {
+                            if (destroyed) return@addListener
                             controller = future.get()
                             root.removeAllViews()
                             root.addView(web, LinearLayout.LayoutParams(-1, -1))
@@ -205,9 +168,19 @@ class MainActivity : ComponentActivity() {
         val action = request.optString("action")
         val args = request.optJSONObject("args") ?: JSONObject()
         if (action == "import") {
-            if (importReply != null) { fail(id, IllegalStateException("An import is already open")); return }
-            importReply = id
-            pickAudio.launch(arrayOf("audio/*", "application/ogg"))
+            try {
+                when (args.optString("op", "choose")) {
+                    "status" -> { }
+                    "choose" -> {
+                        AudioImportManager.beginPicker()
+                        try { pickAudio.launch(arrayOf("audio/*", "application/ogg")) }
+                        catch (error: Exception) { AudioImportManager.failed(error); throw error }
+                    }
+                    "dismiss" -> AudioImportManager.dismiss()
+                    else -> error("Unknown audio import action")
+                }
+                reply(id, AudioImportManager.status())
+            } catch (error: Exception) { fail(id, error) }
             return
         }
         if (action == "transfer") {
@@ -237,7 +210,7 @@ class MainActivity : ComponentActivity() {
                 when (action) {
                     "api" -> reply(id, JSONObject(backend.callAttr("api", "/api/" + args.getString("path"), args.getString("method"), args.opt("body")?.takeUnless { it == JSONObject.NULL }?.toString() ?: "").toString()))
                     "playback" -> {
-                        if (args.optString("op") in setOf("load", "queue")) {
+                        if (args.optString("op") in setOf("load", "queue", "prune")) {
                             args.put("items", JSONArray(backend.callAttr("items", args.getJSONArray("ids").toString()).toString()))
                         }
                         runOnUiThread {
