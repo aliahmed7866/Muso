@@ -64,6 +64,7 @@ case "${1:-open}" in
   serve) exec "$python" "$repo/app.py" ;;
   start) start; printf '%s\n' "$url" ;;
   open) start; termux-open-url "$url" ;;
+  hub-status) exec "$python" "$repo/termux/supervise.py" status ;;
   status)
     if [[ -f "$service/.muso-managed" ]]; then bash "$repo/termux/service.sh" status || true; fi
     case "$(port_state)" in
