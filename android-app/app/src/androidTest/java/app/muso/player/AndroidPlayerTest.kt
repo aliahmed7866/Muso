@@ -50,6 +50,20 @@ class AndroidPlayerTest {
         }
         assertTrue("Condition did not become true", predicate())
     }
+    private fun stopServiceForRecovery(controller: MediaController) {
+        // Finish pending player/notification updates before testing a new service instance.
+        // stop() retains the queue and position; clearMediaItems() would invalidate this test.
+        main { controller.stop() }
+        waitFor { main { controller.playbackState == androidx.media3.common.Player.STATE_IDLE } }
+        main { controller.release() }
+        waitFor {
+            // Controller unbinding and notification startService calls are asynchronous.
+            context.stopService(android.content.Intent(context, PlaybackService::class.java))
+            @Suppress("DEPRECATION")
+            val running = context.getSystemService(android.app.ActivityManager::class.java).getRunningServices(Int.MAX_VALUE)
+            running.none { it.service.className == PlaybackService::class.java.name }
+        }
+    }
     private fun screenshot(name: String, scenario: ActivityScenario<MainActivity>) {
         // DOM assertions can complete before Chromium has committed its next visual frame.
         val frame = CountDownLatch(1)
@@ -321,11 +335,7 @@ class AndroidPlayerTest {
             command(JSONObject().put("op", "seek").put("seconds", 7))
             assertEquals(2, state().getInt("index"))
             scenario.close()
-            main { controller.release(); context.stopService(android.content.Intent(context, PlaybackService::class.java)) }
-            @Suppress("DEPRECATION")
-            fun serviceRunning() = context.getSystemService(android.app.ActivityManager::class.java).getRunningServices(Int.MAX_VALUE)
-                .any { it.service.className == PlaybackService::class.java.name }
-            waitFor { !serviceRunning() }
+            stopServiceForRecovery(controller)
             // A different queued file disappeared while the service was stopped.
             File(items.getJSONObject(0).getString("path")).delete()
             val restoredFuture = main { MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java))).buildAsync() }
@@ -338,8 +348,7 @@ class AndroidPlayerTest {
                 assertEquals(id2, resumed.getString("current"))
                 assertTrue(resumed.getDouble("position") >= 7)
                 assertFalse(resumed.getBoolean("playing"))
-            } finally { main { restoredController.release(); context.stopService(android.content.Intent(context, PlaybackService::class.java)) } }
-            waitFor { !serviceRunning() }
+            } finally { stopServiceForRecovery(restoredController) }
             // Migrate the previous release's saved state when its current file disappeared.
             val recoveryFile = File(context.filesDir, "library/media/recovery.wav")
             File(items.getJSONObject(1).getString("path")).copyTo(recoveryFile, overwrite = true)
@@ -357,7 +366,7 @@ class AndroidPlayerTest {
                 assertEquals(1, recovered.getJSONArray("ids").length())
                 assertEquals(0.0, recovered.getDouble("position"), 0.1)
                 assertFalse(recovered.getBoolean("playing"))
-            } finally { main { fallback.release(); context.stopService(android.content.Intent(context, PlaybackService::class.java)) } }
+            } finally { stopServiceForRecovery(fallback) }
         } finally { scenario.close() }
     }
 }
