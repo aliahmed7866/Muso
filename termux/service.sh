@@ -20,7 +20,7 @@ managed() {
 }
 start_daemon() {
   # "start" is safe when already running. "restart" would interrupt other apps.
-  service-daemon start >/dev/null 2>&1 || true
+  service-daemon start 8>&- >/dev/null 2>&1 || true
   for ((i=0; i<60; i++)); do
     if sv status "$service" >/dev/null 2>&1; then return; fi
     sleep .25
@@ -48,6 +48,7 @@ install_service() {
     printf 'An existing service named muso is not managed by this installer; left untouched.\n' >&2
     return 1
   fi
+  command -v flock >/dev/null || pkg install -y util-linux
   if ! command -v sv >/dev/null || ! command -v service-daemon >/dev/null; then
     pkg install -y termux-services
   fi
@@ -92,6 +93,13 @@ install_service() {
   printf 'For phone reboot startup, install Termux:Boot from the same source as Termux and open it once.\n'
   printf 'Allow Termux unrestricted battery use. Muso acquires a wake lock for screen-off playback.\n'
 }
+# The boot hook and explicit power changes share this lock. A late boot hook
+# must observe a Stop that happened while the service daemon was waking up.
+if [[ "${1:-install}" =~ ^(auto|start|stop|restart)$ ]]; then
+  managed
+  exec 8>"$service/.power.lock"
+  flock -w 30 8
+fi
 case "${1:-install}" in
   install) install_service ;;
   start) start_service ;;

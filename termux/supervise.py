@@ -61,14 +61,16 @@ def matching_process(pid, root):
         return False
     try:
         proc = Path('/proc') / str(pid)
-        args = (proc / 'cmdline').read_bytes().split(b'\0')
+        args = (proc / 'cmdline').read_bytes().rstrip(b'\0').split(b'\0')
         if len(args) < 2:
             return False
         # Both historical launchers used an absolute script path. Do not match
         # arbitrary command strings, other checkouts, or someone else's library.
+        if args[1] == b'-u':
+            args = [args[0], *args[2:]]
+        if len(args) != 2:
+            return False
         script = args[1].decode()
-        if script == '-u' and len(args) > 2:
-            script = args[2].decode()
         if script not in (str(APP), str(Path(__file__).resolve())):
             return False
         env = dict(item.split(b'=', 1) for item in (proc / 'environ').read_bytes().split(b'\0') if b'=' in item)
@@ -102,6 +104,11 @@ def stop_checkout(root):
 def main():
     root = Path(os.environ["MUSO_DATA_DIR"]).expanduser()
     root.mkdir(parents=True, exist_ok=True)
+    if sys.argv[1:] == ['status']:
+        running = any(p.name.isdigit() and matching_process(int(p.name), root)
+                      for p in Path('/proc').iterdir())
+        print("running" if running else "stopped")
+        return
     if sys.argv[1:] == ['stop']:
         stop_checkout(root)
         return
