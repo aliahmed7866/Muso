@@ -25,6 +25,7 @@ recapMonth.setDate(1);
 const playbackKey = 'muso.playback.v1';
 const sleepKey = 'muso.sleep.v1';
 let libraryPage = {key: '', limit: 150};
+const queuePage = {limit: 150};
 const searchIndex = new WeakMap();
 const normaliseSearch = text => String(text).normalize('NFKD').replace(/\p{M}/gu, '').toLocaleLowerCase();
 const trackOrder = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'});
@@ -845,10 +846,10 @@ function choosePlaylist(trackOrIds) {
   modal('Add to playlist', options);
 }
 
-function orderedTracks(container, ids, onChange, play, beforeChange = () => {}) {
+function orderedTracks(container, ids, onChange, play, beforeChange = () => {}, page = (container.musoPage ||= {limit: 150})) {
   const rows = document.createDocumentFragment();
   let dragged = null;
-  ids.forEach((id, index) => {
+  ids.slice(0, page.limit).forEach((id, index) => {
     const track = trackById(id);
     if (!track) return;
     const entry = node('div', undefined, 'ordered-track');
@@ -859,6 +860,7 @@ function orderedTracks(container, ids, onChange, play, beforeChange = () => {}) 
       if (destination === index) return;
       beforeChange();
       ids.splice(destination, 0, ids.splice(index, 1)[0]);
+      page.limit = Math.max(page.limit, destination + 1);
       onChange();
     };
     const up = button('↑', () => move(index - 1), 'icon', 'Move ' + track.title + ' up');
@@ -889,6 +891,17 @@ function orderedTracks(container, ids, onChange, play, beforeChange = () => {}) 
     rows.append(entry);
   });
   container.replaceChildren(rows);
+  if (ids.length > 150) {
+    const paging = node('div', undefined, 'library-pages');
+    paging.append(node('small', `Showing ${Math.min(page.limit, ids.length)} of ${ids.length} songs`));
+    if (page.limit < ids.length) paging.append(button(`Show ${Math.min(150, ids.length - page.limit)} more in this list`, () => {
+      page.limit += 150;
+      const top = dialog.scrollTop;
+      orderedTracks(container, ids, onChange, play, beforeChange, page);
+      dialog.scrollTop = top;
+    }));
+    container.append(paging);
+  }
 }
 
 function managePlaylist(playlist) {
@@ -1635,7 +1648,7 @@ function queueDialog() {
     orderedTracks(rows, queue, changed, (id, index) => {
       queue.splice(index, 1);
       playTrack(id);
-    }, snapshot);
+    }, snapshot, queuePage);
     content.append(rows, button('Clear queue', () => {
       snapshot();
       queue = [];

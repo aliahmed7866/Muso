@@ -54,6 +54,13 @@ async function until(predicate) { for (let i=0;i<250;i++) { if(await predicate()
     await click('Like '+d.querySelector('.track .song strong').textContent);
     await until(()=>d.querySelectorAll('.track').length===520);
     assert.equal(state.current,playing);assert.equal(state.ids.length,520);
-    console.log('PASS: 12,004-song library, bounded initial rendering, full-library search, accents, complete selection, queue limit, full filtered playback, pagination and refresh preservation');
+    d.getElementById('queue').click();await wait(35);
+    assert.equal(d.querySelectorAll('.ordered-track').length,150);
+    await click('Show 150 more in this list');assert.equal(d.querySelectorAll('.ordered-track').length,300);
+    await click('Clear queue');await until(()=>state.ids.length===1);
+    await click('Undo queue change');await until(()=>state.ids.length===520);
+    assert.equal(d.querySelectorAll('.ordered-track').length,300,'Keep the visible queue section after edits');
+    assert.equal(state.current,playing);
+    console.log('PASS: paged queue clear/undo retains hidden songs;  12,004-song library, bounded initial rendering, full-library search, accents, complete selection, queue limit, full filtered playback, pagination and refresh preservation');
   }catch(error){console.error(logs.slice(-2000));throw error;}finally{dom?.window.close();server.kill('SIGTERM');}
 })().catch(error=>{console.error(error);process.exitCode=1;});

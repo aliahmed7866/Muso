@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS playlist_tracks (
  track_id TEXT REFERENCES tracks(id) ON DELETE CASCADE, position INTEGER NOT NULL,
  PRIMARY KEY (playlist_id, track_id));
 CREATE INDEX IF NOT EXISTS playlist_tracks_order ON playlist_tracks(playlist_id,position);
-CREATE INDEX IF NOT EXISTS tracks_created ON tracks(created);
+CREATE INDEX IF NOT EXISTS tracks_created ON tracks(created DESC);
 CREATE TABLE IF NOT EXISTS jobs (
  id TEXT PRIMARY KEY, url TEXT NOT NULL, provider TEXT NOT NULL, status TEXT NOT NULL,
  title TEXT NOT NULL DEFAULT '', message TEXT NOT NULL DEFAULT '', candidates TEXT NOT NULL DEFAULT '[]',
@@ -366,7 +366,7 @@ def create_app(data_dir=None):
                        t.liked,t.plays,t.last_played,t.created,t.genre,t.codec,t.bitrate,
                        d.day AS discovered_on
                 FROM tracks AS t LEFT JOIN daily_discovery AS d ON d.track_id=t.id
-                ORDER BY t.created DESC
+                ORDER BY t.created DESC,t.rowid ASC
             """)]
             playlists = [dict(r) for r in db.execute('SELECT * FROM playlists ORDER BY created')]
             members = {playlist['id']: [] for playlist in playlists}

@@ -40,7 +40,7 @@ Transfers preserve songs without re-encoding, playlists, likes and listening his
 
 ## Build and signing
 
-GitHub Actions → **Muso Android APK** on `refine/android-0.4` (or `feature/android-offline-apk`) builds debug and unsigned release APKs, runs Android lint, then runs an API 35 emulator instrumentation test. The `muso-android-apks` artifact also contains `apksigner.jar`; the reports artifact contains device test reports and screenshots.
+GitHub Actions → **Muso Android APK** on `main` or `refine/android-0.5` builds debug and unsigned release APKs, runs Android lint, then runs an API 35 emulator instrumentation test. The `muso-android-apks` artifact also contains `apksigner.jar`; the reports artifact contains device test reports and screenshots.
 
 Local build: JDK 17, Python 3.13, Gradle 8.13, Android SDK 35:
 
@@ -69,7 +69,7 @@ Validation includes existing backend/browser tests, Android bridge DOM tests, mi
 
 This release builds on 0.4 (`ac833b68`), including its Back-navigation review, ordered native commands, missing-file skipping, durable imports and preserved backup selection. The merged Termux service-control fixes remain intact.
 
-- Song lists initially render 150 rows and add more on request. Search, Play all and Select matching still operate on the complete filtered collection. Searching ignores accents/diacritics. Loading more preserves playback and the current selection.
+- Library, queue and playlist-edit lists initially render 150 rows and add more on request. Search, Play all and Select matching still operate on the complete filtered collection. Searching ignores accents/diacritics. Loading more preserves playback and the current selection.
 - Refresh validates only the native queue; a library containing more than 10,000 songs can now open normally. The queue still has an explicit 10,000-song limit, reported immediately.
 - Large queue requests/results stay inside the app process using expiring, single-use references across the MediaSession boundary. Unchanged playback polls omit the queue, and position checkpoints are stored separately from queue metadata.
 - Queue resolution fetches requested tracks in bounded SQL batches, and library reads load all playlist memberships in one query. Queue selection retains the correct occurrence when earlier files disappear.
