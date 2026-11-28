@@ -76,7 +76,7 @@ async function until(predicate) {
         } catch (e) {w.MusoAndroid.resolve(id,null,e.message);}
       },1);
     }};
-    for (const file of ['android.js','sound.js','app.js']) w.eval(fs.readFileSync(path.join(__dirname,'../static',file),'utf8') + (file === 'app.js' ? '\nwindow.testQueue = addToQueue; window.testRepeat = setRepeat;' : '')); 
+    for (const file of ['android.js','sound.js','app.js']) w.eval(fs.readFileSync(path.join(__dirname,'../static',file),'utf8') + (file === 'app.js' ? '\nwindow.testQueue = addToQueue; window.testRepeat = setRepeat;' : ''));
     await until(() => d.querySelectorAll('.track').length === 4);
     assert.equal(d.getElementById('install').hidden,true);
     const click = async text => { const el=[...d.querySelectorAll('button')].find(b=>(b.getAttribute('aria-label')||b.textContent)===text);assert.ok(el,text);el.click();await wait(30);};
