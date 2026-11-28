@@ -100,7 +100,7 @@ ThreadingHTTPServer(('127.0.0.1', int(os.environ['MUSO_PORT'])), Handler).serve_
         subprocess.run([str(self.bin / 'sv'), 'force-stop', str(self.other)], env=self.env,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
         for service in (self.service, self.other):
-            subprocess.run([str(self.bin / 'sv'), 'exit', str(service)], env=self.env,
+            subprocess.run([str(self.bin / 'sv'), '-w', '5', 'shutdown', str(service)], env=self.env,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
 
     def command(self, *args, check=True, env=None):
@@ -173,3 +173,12 @@ ThreadingHTTPServer(('127.0.0.1', int(os.environ['MUSO_PORT'])), Handler).serve_
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual((self.service / 'run').read_text(), 'leave me alone')
         self.assertEqual((self.prefix / 'daemon-calls').read_text(), 'start\n')
+
+    def test_first_supervisor_install_preserves_hub_off(self):
+        self.command('install', env={**self.env, 'MUSO_INSTALL_PAUSED': '1'})
+        self.assertTrue((self.service / 'down').exists())
+        self.assertIsNone(self.health())
+        self.command('auto')
+        self.assertIsNone(self.health())
+        self.command('start')
+        self.wait_for(lambda: self.health())

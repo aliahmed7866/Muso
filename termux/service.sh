@@ -49,7 +49,7 @@ install_service() {
   mkdir -p "$service" "$MUSO_DATA_DIR" "$HOME/.termux/boot" "$PREFIX/etc/profile.d"
   exec 8>"$service/.power.lock"
   flock -w 30 8
-  local paused=0
+  local paused="${MUSO_INSTALL_PAUSED:-0}"
   [[ ! -f "$service/.muso-managed" || ! -e "$service/down" ]] || paused=1
   # Keep the service down while its files are replaced.
   touch "$service/down" "$service/.muso-managed"
