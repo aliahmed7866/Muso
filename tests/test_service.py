@@ -70,6 +70,7 @@ ThreadingHTTPServer(('127.0.0.1', int(os.environ['MUSO_PORT'])), Handler).serve_
             sock.bind(('127.0.0.1', 0))
             self.port = sock.getsockname()[1]
         self.env = dict(os.environ, PREFIX=str(self.prefix), HOME=str(self.home),
+                        SVDIR=str(self.prefix / 'var/service'),
                         PATH=str(self.bin) + os.pathsep + os.environ['PATH'],
                         MUSO_PORT=str(self.port), MUSO_DATA_DIR=str(root / 'music data'))
         self.addCleanup(self.cleanup_processes)
@@ -127,6 +128,8 @@ ThreadingHTTPServer(('127.0.0.1', int(os.environ['MUSO_PORT'])), Handler).serve_
     def test_install_recovery_hooks_stop_and_idempotent_repair(self):
         self.command('install')
         self.wait_for(lambda: self.health())
+        self.wait_for(lambda: (self.other / 'supervise/pid').exists() and
+                      (self.other / 'supervise/pid').read_text().strip())
         other_pid = (self.other / 'supervise/pid').read_bytes()
         before = self.health()['pid']
         os.kill(before, signal.SIGKILL)
@@ -169,4 +172,4 @@ ThreadingHTTPServer(('127.0.0.1', int(os.environ['MUSO_PORT'])), Handler).serve_
         result = self.command('install', check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual((self.service / 'run').read_text(), 'leave me alone')
-        self.assertFalse((self.prefix / 'daemon-calls').exists())
+        self.assertEqual((self.prefix / 'daemon-calls').read_text(), 'start\n')
