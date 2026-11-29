@@ -51,7 +51,7 @@ cd android-app
 gradle :app:assembleRelease :app:lintDebug -PmusoPersonal=true
 ```
 
-Omit `-PmusoPersonal=true` to build the original `app.muso.player` release package (debug then uses `.preview`). No private key is stored in the repository or uploaded in CI artifacts.
+The personal package is the default and is named **Muso**, without a Preview label. Use `-PmusoPersonal=false` only to build the original `app.muso.player` release package (debug then uses `.debug`). No private key is stored in the repository or uploaded in CI artifacts.
 
 The release APK must be signed with the same protected keystore for every update. Never commit private keys or passwords. The separate signing backup supplied with the installer must be kept privately for future upgrades. CI debug keys are not release identities.
 
@@ -89,6 +89,8 @@ Regression coverage includes a 12,004-song library, search beyond rendered rows,
 - Compact banner, mix cards and collection controls leave room for songs. The empty mini-player is hidden on phones until music is queued.
 - Smaller adaptive Now Playing artwork and bounded metadata keep the main transport controls visible on small screens.
 - An empty local search can hand its query to Discover for review before an online search.
+- Typing a library search clears decorative sections out of the way; clearing the query restores them. Online results appear above daily-discovery controls.
+- Phone collection controls fit on one row at 320 px, with 44 px shuffle/select targets. Short screens use smaller player artwork, including for long song titles.
 - Version 0.6.0 (code 7), with the existing playback, queue, import, transfer and Termux service behavior retained.
 
 The `search-layout.cjs` browser check covers search order, pinned search, first-song visibility, online-search handoff, refresh focus and compact transport at small phone sizes, including very long titles.

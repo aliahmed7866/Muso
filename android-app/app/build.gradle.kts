@@ -3,7 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("com.chaquo.python")
 }
-val personalBuild = providers.gradleProperty("musoPersonal").map { it.toBoolean() }.getOrElse(false)
+val personalBuild = providers.gradleProperty("musoPersonal").map { it.toBoolean() }.getOrElse(true)
 val prepareCore by tasks.registering(Sync::class) {
     from("../..") { include("app.py", "importer.py", "discovery.py", "backup.py") }
     into(layout.buildDirectory.dir("generated/python"))
@@ -28,9 +28,9 @@ android {
     }
     buildFeatures { buildConfig = true }
     buildTypes.getByName("debug") {
-        applicationIdSuffix = if (personalBuild) "" else ".preview"
-        versionNameSuffix = if (personalBuild) "" else "-preview"
-        manifestPlaceholders["musoAppLabel"] = if (personalBuild) "Muso" else "Muso Preview"
+        applicationIdSuffix = if (personalBuild) "" else ".debug"
+        versionNameSuffix = if (personalBuild) "" else "-dev"
+        manifestPlaceholders["musoAppLabel"] = "Muso"
     }
     sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/assets"))
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

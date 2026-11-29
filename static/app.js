@@ -423,6 +423,7 @@ function renderView() {
   $('search-dock').replaceChildren();
   $('search-dock').hidden = true;
   document.body.dataset.view = playlist ? 'playlist' : view;
+  document.body.classList.remove('is-filtering');
   if (view === 'playlists') {
     renderPlaylists();
     return;
@@ -487,7 +488,7 @@ function renderView() {
     $('search-dock').append(search);
     search.classList.add('discovery-search');
     search.querySelector('input').setAttribute('enterkeyhint', 'search');
-    $('body').append(results);
+    $('body').prepend(results);
     return;
   }
   const collection = playlist ? playlist.tracks.map(trackById).filter(Boolean) : (view === 'library' ? mixTracks(activeMix) : tracks).filter(track => {
@@ -686,6 +687,7 @@ function renderView() {
   }
   function renderList() {
     clearSearch.hidden = !filter;
+    document.body.classList.toggle('is-filtering', !!filter.trim());
     const pageKey = JSON.stringify([view, filter, sortOrder, activeMix, browseBy, browseGroup]);
     if (libraryPage.key !== pageKey) libraryPage = {key: pageKey, limit: 150};
     const words = normaliseSearch(filter).trim().split(/\s+/);
