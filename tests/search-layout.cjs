@@ -153,11 +153,14 @@ const path = require('node:path');
     await search.fill('Fgg');
     assert.equal(await page.getByText('No matching songs',{exact:true}).isVisible(),true);
     const online=button('Search online');
-    assert.equal(await online.evaluate(el=>{
-      const r=el.getBoundingClientRect();
-      return r.top>=0 && r.bottom<=visualViewport.height && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
-    }),true,'The empty-state action is reachable above the keyboard');
     await capture('keyboard-empty');
+    const emptyAction=await online.evaluate(el=>{
+      const r=el.getBoundingClientRect();
+      const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+      return {top:r.top,bottom:r.bottom,height:visualViewport.height,hit:hit?.outerHTML.slice(0,120),reachable:el.contains(hit)};
+    });
+    assert.ok(emptyAction.top>=0 && emptyAction.bottom<=emptyAction.height && emptyAction.reachable,
+      'The empty-state action is reachable above the keyboard '+JSON.stringify(emptyAction));
     await button('Finish search').click();
     assert.equal(await search.inputValue(),'Fgg');
     assert.equal(await page.locator('footer').isVisible(),true);

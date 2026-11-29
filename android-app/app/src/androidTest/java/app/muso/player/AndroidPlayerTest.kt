@@ -83,13 +83,18 @@ class AndroidPlayerTest {
     private fun checkKeyboardSearch(scenario: ActivityScenario<MainActivity>) {
         val field = "document.querySelector('#search-dock input')"
         waitFor { webResult(scenario, "document.body.classList.contains('has-playback')") == "true" }
-        onWebView().withElement(findElement(Locator.CSS_SELECTOR, "#search-dock input")).perform(webClick())
-        webResult(scenario, "$field.focus()")
-        scenario.onActivity { activity ->
-            val web = findWeb(activity.window.decorView)!!
-            activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
-                .showSoftInput(web, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
-        }
+        // Tap through Android's input system so WebView establishes an IME connection.
+        val tap = JSONArray(webResult(scenario, """
+            (() => {
+              const r = $field.getBoundingClientRect();
+              return [(r.left + r.width / 2) * devicePixelRatio, (r.top + r.height / 2) * devicePixelRatio];
+            })()
+        """.trimIndent()))
+        val origin = IntArray(2)
+        scenario.onActivity { findWeb(it.window.decorView)!!.getLocationOnScreen(origin) }
+        val x = origin[0] + tap.getDouble(0).toInt()
+        val y = origin[1] + tap.getDouble(1).toInt()
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand("input tap $x $y")).use { it.readBytes() }
         waitFor { webResult(scenario, "MusoAndroid.keyboardVisible && document.body.classList.contains('keyboard-search')") == "true" }
         instrumentation.sendStringSync("Android")
         waitFor { webResult(scenario, "$field.value.toLowerCase() === 'android'") == "true" }
