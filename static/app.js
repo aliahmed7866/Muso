@@ -519,7 +519,7 @@ function renderView() {
       card.setAttribute('aria-description', description);
       const symbol = node('span', undefined, 'mix-symbol');
       symbol.append(icon({favourites:'heart', unheard:'play', rediscover:'clock', recent:'spark'}[key]));
-      card.append(symbol, node('strong', title), node('small', description), node('span', count + ' songs', 'mix-count'));
+      card.append(symbol, node('strong', title), node('small', description), node('span', count + (count === 1 ? ' song' : ' songs'), 'mix-count'));
       shelf.append(card);
     }
     $('body').append(shelf);
@@ -566,7 +566,7 @@ function renderView() {
   }
   const input = node('input');
   input.type = 'search';
-  input.placeholder = playlist ? 'Search this playlist' : view === 'liked' ? 'Search liked songs' : 'Search songs, artists, albums';
+  input.placeholder = playlist ? 'Search this playlist' : view === 'liked' ? 'Search liked songs' : 'Search your music';
   input.autocomplete = 'off';
   input.setAttribute('enterkeyhint', 'search');
   input.setAttribute('aria-label', 'Filter songs');
@@ -699,7 +699,7 @@ function renderView() {
     if (comparators[sortOrder]) shown.sort(comparators[sortOrder]);
     playAll.disabled = !shown.length;
     shuffleAll.disabled = !shown.length;
-    resultsCount.textContent = `${shown.length} songs · ${totalTime(shown.reduce((sum, track) => sum + (track.duration || 0), 0))} total`;
+    resultsCount.textContent = `${shown.length} ${shown.length === 1 ? 'song' : 'songs'} · ${totalTime(shown.reduce((sum, track) => sum + (track.duration || 0), 0))} total`;
     updateSelection();
     list.replaceChildren();
     appendRows(0, Math.min(libraryPage.limit, shown.length));

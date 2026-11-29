@@ -330,6 +330,7 @@ body:has(dialog[open]) { overflow: hidden; }
 #search-dock .search-field { width: 100%; }
 #search-dock input { min-height: 52px; border-color: #57604c; background: #20251f; font-size: 16px; }
 #search-dock input:focus { border-color: var(--lime); outline: 2px solid #d6fb7833; outline-offset: 2px; }
+#search-dock input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
 .discovery-search { flex-wrap: nowrap; }
 .discovery-search input { flex: 1; min-width: 0; }
 .discovery-search button { min-height: 52px; }
