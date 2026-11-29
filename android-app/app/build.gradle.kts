@@ -3,6 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("com.chaquo.python")
 }
+val personalBuild = providers.gradleProperty("musoPersonal").map { it.toBoolean() }.getOrElse(false)
 val prepareCore by tasks.registering(Sync::class) {
     from("../..") { include("app.py", "importer.py", "discovery.py", "backup.py") }
     into(layout.buildDirectory.dir("generated/python"))
@@ -16,20 +17,20 @@ android {
     namespace = "app.muso.player"
     compileSdk = 35
     defaultConfig {
-        applicationId = "app.muso.player"
+        applicationId = if (personalBuild) "app.muso.player.personal" else "app.muso.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.5.0"
+        versionCode = 7
+        versionName = "0.6.0"
         manifestPlaceholders["musoAppLabel"] = "Muso"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { buildConfig = true }
     buildTypes.getByName("debug") {
-        applicationIdSuffix = ".preview"
-        versionNameSuffix = "-preview"
-        manifestPlaceholders["musoAppLabel"] = "Muso Preview"
+        applicationIdSuffix = if (personalBuild) "" else ".preview"
+        versionNameSuffix = if (personalBuild) "" else "-preview"
+        manifestPlaceholders["musoAppLabel"] = if (personalBuild) "Muso" else "Muso Preview"
     }
     sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/assets"))
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

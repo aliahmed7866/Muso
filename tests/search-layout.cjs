@@ -1,0 +1,73 @@
+const assert = require('node:assert/strict');
+const {spawn} = require('node:child_process');
+const {chromium} = require('playwright');
+const fs = require('node:fs');
+const path = require('node:path');
+
+(async () => {
+  const server = spawn(process.env.MUSO_TEST_PYTHON || 'python3', [path.join(__dirname, 'serve_listening_fixture.py')], {env:{...process.env,MUSO_TEST_EXTRA_TRACKS:'48'}});
+  let browser, logs='';
+  server.stderr.on('data', data => logs += data);
+  try {
+    const url = await new Promise((resolve,reject) => {
+      let output='';
+      const timer=setTimeout(()=>reject(Error('Fixture timed out: '+logs)),15000);
+      server.on('error',reject);
+      server.stdout.on('data', data => { output+=data; const m=output.match(/http:\/\/127\.0\.0\.1:\d+/); if(m){clearTimeout(timer);resolve(m[0]);} });
+    });
+    browser=await chromium.launch({headless:true,executablePath:process.env.MUSO_TEST_CHROMIUM||undefined,args:['--no-sandbox']});
+    const page=await browser.newPage({viewport:{width:390,height:844}});
+    const errors=[]; page.on('pageerror', e=>errors.push(e.message));
+    const button=name=>page.getByRole('button',{name,exact:true});
+    const capture=async name=>{
+      if(!process.env.MUSO_TEST_SCREENSHOT_DIR)return;
+      fs.mkdirSync(process.env.MUSO_TEST_SCREENSHOT_DIR,{recursive:true});
+      await page.screenshot({path:path.join(process.env.MUSO_TEST_SCREENSHOT_DIR,name+'.png')});
+    };
+    await page.goto(url); await page.waitForSelector('.track');
+    for(const [width,height] of [[320,568],[390,640],[390,844],[720,844],[1280,900]]) {
+      await page.setViewportSize({width,height}); await page.evaluate(()=>scrollTo(0,0));
+      const search=await page.getByRole('searchbox').boundingBox();
+      const hero=await page.locator('.hero').boundingBox();
+      const first=await page.locator('.track').first().boundingBox();
+      assert.ok(search.y<170 && search.y+search.height<=hero.y, 'Search must precede the banner at '+width);
+      assert.ok(first.y<height-64, 'A song must be reachable on the initial screen at '+width+'x'+height);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+      await capture('search-first-'+width+'-'+height);
+      await page.evaluate(()=>scrollTo(0,700));
+      const sticky=await page.getByRole('searchbox').boundingBox();
+      assert.ok(sticky.y>=0 && sticky.y<20, 'Search stays pinned while scrolling');
+      assert.equal(await page.getByRole('searchbox').evaluate(el=>{
+        const r=el.getBoundingClientRect(); return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el;
+      }),true,'Sticky search is not covered');
+    }
+    await page.setViewportSize({width:390,height:844}); await page.evaluate(()=>scrollTo(0,0));
+    await page.getByRole('searchbox').fill('No matching recording');
+    await button('Search online').click();
+    assert.equal(await page.getByRole('textbox',{name:'Song and artist',exact:true}).inputValue(),'No matching recording');
+    assert.ok((await page.locator('#search-dock').boundingBox()).y < (await page.locator('.hero').boundingBox()).y);
+    await capture('discover-search-first');
+    await button('Library').click();
+    await page.getByRole('searchbox').fill('Amber');
+    await page.getByRole('searchbox').evaluate(el=>{el.focus();el.setSelectionRange(1,3);});
+    await page.evaluate(()=>refresh());
+    assert.deepEqual(await page.getByRole('searchbox').evaluate(el=>[el===document.activeElement,el.value,el.selectionStart,el.selectionEnd]),[true,'Amber',1,3]);
+    await button('Clear search').click(); await button('Play all').click();
+    await page.waitForFunction(()=>!audio.paused);
+    for(const [width,height] of [[320,568],[390,640],[390,844]]) {
+      await page.setViewportSize({width,height}); await page.locator('#now').click();
+      const play=await page.locator('#np-play').boundingBox();
+      assert.ok(play.y>=0 && play.y+play.height<height, 'Transport visible without scrolling at '+width+'x'+height);
+      assert.equal(await page.locator('#dialog').evaluate(d=>d.scrollWidth<=d.clientWidth),true);
+      await capture('compact-player-'+width+'-'+height);
+      await button('Close').click();
+    }
+    await page.evaluate(async()=>{await api('tracks/'+current,'PATCH',{title:'Long title '.repeat(40),artist:'Long artist '.repeat(20)});await refresh();});
+    await page.setViewportSize({width:320,height:568});await page.locator('#now').click();
+    const play=await page.locator('#np-play').boundingBox();
+    assert.ok(play.y+play.height<568,'Long metadata must not hide transport');
+    await capture('compact-player-long-title');
+    assert.deepEqual(errors,[]);
+    console.log('PASS: high and sticky search; immediate song access; online-search handoff; focus preservation; compact transport and long titles');
+  } finally {if(browser)await browser.close();server.kill();}
+})().catch(error=>{console.error(error);process.exitCode=1;});

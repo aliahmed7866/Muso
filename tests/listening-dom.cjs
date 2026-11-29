@@ -343,10 +343,10 @@ async function until(predicate) {
     assert.ok(d.getElementById('body').textContent.includes('Add saved songs'));
     // Manual/library refresh must not discard an in-progress Discover search.
     d.querySelector('[data-view=discover]').click();
-    const discoverInput = d.querySelector('#body form input');
+    const discoverInput = d.querySelector('#search-dock form input');
     discoverInput.value = 'An artist';
     await w.testUI.refresh();
-    assert.equal(d.querySelector('#body form input'), discoverInput);
+    assert.equal(d.querySelector('#search-dock form input'), discoverInput);
     assert.equal(discoverInput.value, 'An artist');
     console.log('PASS: listening, recovery, playlists, filter focus/caret, Now Playing transport/seek/like/repeat/shuffle/sleep, in-dialog errors, and Discover preservation');
   } finally {
