@@ -124,6 +124,13 @@ const path = require('node:path');
     await page.getByRole('combobox',{name:'Mix style',exact:true}).selectOption('unheard');
     assert.equal(await page.evaluate(()=>audio.paused),true);
     await button('Close').click();
+    await page.setViewportSize({width:320,height:568});
+    await page.evaluate(()=>instantMix(current));
+    assert.ok((await page.locator('.mix-preview strong').first().textContent()).length>250,'Long seed metadata stays intact in the preview');
+    const seededPlay=await button('Play mix').boundingBox();
+    assert.ok(seededPlay.y+seededPlay.height<568,'Long seed titles must not hide Play mix');
+    await capture('instant-mix-long-seed-320');
+    await button('Close').click();
     assert.deepEqual(errors,[]);
     console.log('PASS: high and sticky search; immediate song access; online-search handoff; focus preservation; compact transport and long titles');
   } finally {if(browser)await browser.close();server.kill();}

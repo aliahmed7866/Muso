@@ -1008,7 +1008,8 @@ async function instantMix(seedId = '') {
   if (seedId && !seed) return toast('That song is no longer in your library');
   let mix = [];
   const content = node('div', undefined, 'stack instant-mix');
-  const intro = node('p', seed ? `Starting with ${seed.title}. Uses artist and genre matches, with room for favourites and forgotten songs.`
+  const seedTitle = seed?.title.length > 60 ? seed.title.slice(0, 57) + '…' : seed?.title;
+  const intro = node('p', seed ? `Starting with ${seedTitle}. Uses artist and genre matches, with room for favourites and forgotten songs.`
     : 'A fresh order for your saved music, with space between artists and fewer recent repeats.', 'muted');
   const settings = node('div', undefined, 'mix-settings');
   const mode = node('select'); mode.setAttribute('aria-label', 'Mix style');
