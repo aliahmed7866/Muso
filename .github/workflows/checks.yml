@@ -42,7 +42,9 @@ jobs:
       - name: Chromium playback and responsive layouts
         env:
           MUSO_TEST_SCREENSHOT_DIR: screenshots
-        run: node tests/listening.cjs
+        run: |
+          node tests/listening.cjs
+          node tests/search-layout.cjs
       - name: Sound processing, crossfade, and recap layouts
         env:
           MUSO_TEST_SCREENSHOT_DIR: screenshots

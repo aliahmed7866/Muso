@@ -54,6 +54,7 @@ const iconPaths = {
   repeat: 'M3 10V6h16M16 3l3 3-3 3M21 14v4H5M8 15l-3 3 3 3',
   spark: 'M12 2l3 7 7 3-7 3-3 7-3-7-7-3 7-3z',
   clock: 'M12 8v5l3 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
+  check: 'M4 12l5 5L20 6',
   more: 'M5 12h.01M12 12h.01M19 12h.01'
 };
 function icon(name) {
@@ -370,7 +371,7 @@ function render() {
   // focus and caret, as well as the active filter and selection.
   const active = document.activeElement;
   const label = active?.getAttribute('aria-label');
-  const inBody = $('body').contains(active);
+  const inBody = $('body').contains(active) || $('search-dock').contains(active);
   const shelfOffset = document.querySelector('.mix-shelf')?.scrollLeft || 0;
   const selection = inBody && active.tagName === 'INPUT' && ['search', 'text'].includes(active.type)
     ? [active.selectionStart, active.selectionEnd] : null;
@@ -378,7 +379,7 @@ function render() {
   const shelf = document.querySelector('.mix-shelf');
   if (shelf) shelf.scrollLeft = shelfOffset;
   if (inBody && label) {
-    const replacement = [...$('body').querySelectorAll('[aria-label]')].find(item => item.getAttribute('aria-label') === label);
+    const replacement = [...document.querySelector('main').querySelectorAll('[aria-label]')].find(item => item.getAttribute('aria-label') === label);
     replacement?.focus({preventScroll: true});
     if (selection && replacement?.setSelectionRange) replacement.setSelectionRange(...selection);
   }
@@ -419,6 +420,10 @@ function renderView() {
   $('heading').textContent = playlist?.name || ({library:'Your rotation.', liked:'Liked songs', playlists:'Your playlists.', discover:'Find your next.', finds:'Daily Finds', imports:'Coming your way.', recap:'Your month in music.'}[view] || 'Library');
   $('eyebrow').textContent = playlist ? 'CURATED BY YOU' : ({library:'MADE OF YOUR FAVOURITES', liked:'THE ONES YOU LOVE', playlists:'A PLACE FOR EVERY MOOD', discover:'A LITTLE OUTSIDE YOUR USUAL', finds:'FRESHLY FOUND FOR YOU', imports:'MAKING ROOM FOR MORE', recap:'YOUR LISTENING STORY'}[view] || 'YOUR MUSIC LIBRARY');
   $('body').replaceChildren();
+  $('search-dock').replaceChildren();
+  $('search-dock').hidden = true;
+  document.body.dataset.view = playlist ? 'playlist' : view;
+  document.body.classList.remove('is-filtering');
   if (view === 'playlists') {
     renderPlaylists();
     return;
@@ -479,7 +484,11 @@ function renderView() {
       updateDailyControls = updateDaily;
       $('body').append(controls);
     }
-    $('body').append(search, results);
+    $('search-dock').hidden = false;
+    $('search-dock').append(search);
+    search.classList.add('discovery-search');
+    search.querySelector('input').setAttribute('enterkeyhint', 'search');
+    $('body').prepend(results);
     return;
   }
   const collection = playlist ? playlist.tracks.map(trackById).filter(Boolean) : (view === 'library' ? mixTracks(activeMix) : tracks).filter(track => {
@@ -491,7 +500,7 @@ function renderView() {
   const toolbar = node('div', undefined, 'toolbar');
   let groupFilter = null;
   if (view === 'library') {
-    const shelfTitle = node('div', undefined, 'section-heading');
+    const shelfTitle = node('div', undefined, 'section-heading mix-heading');
     shelfTitle.append(node('h2', 'Find your mood'), node('small', 'Made from your library'));
     $('body').append(shelfTitle);
     const shelf = node('div', undefined, 'mix-shelf');
@@ -507,9 +516,10 @@ function renderView() {
         render();
       }, 'mix-card' + (activeMix === key ? ' active' : ''), title);
       card.setAttribute('aria-pressed', activeMix === key);
+      card.setAttribute('aria-description', description);
       const symbol = node('span', undefined, 'mix-symbol');
       symbol.append(icon({favourites:'heart', unheard:'play', rediscover:'clock', recent:'spark'}[key]));
-      card.append(symbol, node('strong', title), node('small', description), node('span', count + ' songs', 'mix-count'));
+      card.append(symbol, node('strong', title), node('small', description), node('span', count + (count === 1 ? ' song' : ' songs'), 'mix-count'));
       shelf.append(card);
     }
     $('body').append(shelf);
@@ -556,7 +566,9 @@ function renderView() {
   }
   const input = node('input');
   input.type = 'search';
-  input.placeholder = 'Search your music';
+  input.placeholder = playlist ? 'Search this playlist' : view === 'liked' ? 'Search liked songs' : 'Search your music';
+  input.autocomplete = 'off';
+  input.setAttribute('enterkeyhint', 'search');
   input.setAttribute('aria-label', 'Filter songs');
   input.value = filter;
   const searchField = node('div', undefined, 'search-field');
@@ -566,6 +578,8 @@ function renderView() {
     input.focus();
   }, 'Clear search');
   searchField.append(icon('search'), input, clearSearch);
+  $('search-dock').append(searchField);
+  $('search-dock').hidden = false;
   const sort = node('select');
   sort.setAttribute('aria-label', 'Sort songs');
   for (const [value, label] of [
@@ -601,8 +615,17 @@ function renderView() {
     selected.clear();
     render();
   });
+  for (const [control, symbol, label] of [[shuffleAll, 'shuffle', 'Shuffle play'], [selectSongs, 'check', selecting ? 'Done selecting' : 'Select songs']]) {
+    control.setAttribute('aria-label', label);
+    control.title = label;
+    control.classList.add('compact-action');
+    control.replaceChildren(icon(symbol), node('span', label, 'action-label'));
+  }
+  selectSongs.setAttribute('aria-pressed', selecting);
   const selectionBar = node('div', undefined, 'selection-bar');
   const resultsCount = node('p', '', 'muted results-count');
+  resultsCount.setAttribute('role', 'status');
+  resultsCount.setAttribute('aria-live', 'polite');
   const list = node('div');
   let shown = [];
   const pages = node('div', undefined, 'library-pages');
@@ -664,6 +687,7 @@ function renderView() {
   }
   function renderList() {
     clearSearch.hidden = !filter;
+    document.body.classList.toggle('is-filtering', !!filter.trim());
     const pageKey = JSON.stringify([view, filter, sortOrder, activeMix, browseBy, browseGroup]);
     if (libraryPage.key !== pageKey) libraryPage = {key: pageKey, limit: 150};
     const words = normaliseSearch(filter).trim().split(/\s+/);
@@ -675,7 +699,7 @@ function renderView() {
     if (comparators[sortOrder]) shown.sort(comparators[sortOrder]);
     playAll.disabled = !shown.length;
     shuffleAll.disabled = !shown.length;
-    resultsCount.textContent = `${shown.length} songs · ${totalTime(shown.reduce((sum, track) => sum + (track.duration || 0), 0))} total`;
+    resultsCount.textContent = `${shown.length} ${shown.length === 1 ? 'song' : 'songs'} · ${totalTime(shown.reduce((sum, track) => sum + (track.duration || 0), 0))} total`;
     updateSelection();
     list.replaceChildren();
     appendRows(0, Math.min(libraryPage.limit, shown.length));
@@ -692,12 +716,22 @@ function renderView() {
         filter = activeMix = browseGroup = '';
         render();
       }));
+      if (filter.trim()) empty.append(button('Search online', () => {
+        const query = filter.trim();
+        navigate('discover');
+        const field = $('search-dock').querySelector('input');
+        field.value = query;
+        field.focus();
+      }));
       list.append(empty);
     }
   }
   input.oninput = () => { filter = input.value; renderList(); };
+  input.onkeydown = event => {
+    if (event.key === 'Enter') { event.preventDefault(); input.blur(); }
+  };
   sort.onchange = () => { sortOrder = sort.value; renderList(); };
-  toolbar.append(searchField, sort);
+  toolbar.append(sort);
   const collectionActions = node('div', undefined, 'actions collection-actions');
   collectionActions.append(playAll, shuffleAll, selectSongs);
   if (playlist) {
@@ -706,7 +740,9 @@ function renderView() {
       addToQueue(playlist.tracks);
     }));
   }
-  $('body').append(toolbar, collectionActions, resultsCount, selectionBar, list, pages);
+  const tools = node('div', undefined, 'collection-tools');
+  tools.append(collectionActions, toolbar);
+  $('body').append(tools, resultsCount, selectionBar, list, pages);
   renderList();
 }
 
@@ -1489,6 +1525,8 @@ function player() {
   const track = trackById(current);
   $('sound').classList.toggle('on', sound.settings.enabled);
   coverArt($('now-cover'), track);
+  document.body.classList.toggle('has-current', Boolean(track));
+  document.body.classList.toggle('has-playback', Boolean(track || queue.length));
   $('now-title').textContent = track?.title || 'Your next favourite awaits';
   $('now-artist').textContent = track?.artist || (queue.length ? queue.length + ' songs queued' : 'Choose a song to get started');
   $('play').replaceChildren(icon(audio.paused ? 'play' : 'pause'));

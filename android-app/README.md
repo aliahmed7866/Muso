@@ -1,4 +1,4 @@
-# Muso Android 0.5 — playback and import refinement
+# Muso Android 0.6 — search-first library and compact player
 
 This APK bundles the existing Muso interface and Flask library logic in the app with Chaquopy. Requests run in process: **no Termux, localhost server, port, shell or separate installation is required**. Native Media3 ExoPlayer and a MediaSessionService own audio playback, the queue, media notification, Bluetooth transport, audio focus, headphones disconnect handling, sleep timers and listening counts. Closing/recreating the screen does not own or stop music.
 
@@ -24,7 +24,7 @@ This APK bundles the existing Muso interface and Flask library logic in the app 
 
 ## Install / compatibility
 
-**Install now:** the signed debug APK installs as **Muso Preview** (`app.muso.player.preview`) alongside the release app. It has the same music features and its own library. To copy music from an existing Muso installation, save a backup in that app and import the ZIP in Preview's **Transfer & backup** screen. Preview does not need the original release signing backup. CI debug signing is for temporary testing; retain your music backups before switching builds.
+**Personal installation:** version 0.6 uses `app.muso.player.personal`, labelled **Muso**, and is signed outside CI with a retained personal keystore. Keep the supplied private signing backup for future updates. It installs alongside earlier Muso/Preview packages; their original signing keys are still required to update those packages. Move music using **Save Android backup** in the old app, then import the complete ZIP under **Transfer & backup** in the new one. Verify the imported music before removing an old app. A JSON catalogue alone contains no audio.
 
 Android 8 or newer on **64-bit ARM phones** (plus x86_64 emulators), with a current Android System WebView. Install the signed release APK supplied with this work. If Android reports an incompatible existing package, the old debug preview has a different signing certificate; Android will not install one certificate over another. Export any app-owned data before removing an existing version. The older 0.1 preview only read phone music and never owned those audio files.
 
@@ -42,14 +42,16 @@ Transfers preserve songs without re-encoding, playlists, likes and listening his
 
 ## Build and signing
 
-GitHub Actions → **Muso Android APK** on `main` or `refine/android-0.5` builds debug and unsigned release APKs, runs Android lint, then runs an API 35 emulator instrumentation test. The `muso-android-apks` artifact also contains `apksigner.jar`; the reports artifact contains device test reports and screenshots.
+GitHub Actions → **Muso Android APK** on `main` or `refine/android-0.6` builds the personal package's debug and unsigned release APKs (`musoPersonal=true`), runs Android lint, then runs an API 35 emulator instrumentation test. The `muso-android-apks` artifact also contains `apksigner.jar`; the reports artifact contains device test reports and screenshots.
 
 Local build: JDK 17, Python 3.13, Gradle 8.13, Android SDK 35:
 
 ```bash
 cd android-app
-gradle :app:assembleRelease :app:lintDebug
+gradle :app:assembleRelease :app:lintDebug -PmusoPersonal=true
 ```
+
+The personal package is the default and is named **Muso**, without a Preview label. Use `-PmusoPersonal=false` only to build the original `app.muso.player` release package (debug then uses `.debug`). No private key is stored in the repository or uploaded in CI artifacts.
 
 The release APK must be signed with the same protected keystore for every update. Never commit private keys or passwords. The separate signing backup supplied with the installer must be kept privately for future upgrades. CI debug keys are not release identities.
 
@@ -80,3 +82,16 @@ This release builds on 0.4 (`ac833b68`), including its Back-navigation review, o
 - Phone audio import has a Stop import button. It stops copying cooperatively and retains completed imports and the original source files. A file already being committed is allowed to finish safely.
 
 Regression coverage includes a 12,004-song library, search beyond rendered rows, complete bulk selection, filtered playback, queue limits, compact-state identity, a queue request larger than 1 MB, cancellation, and migration of legacy playback state with a missing current file. The original browser sound/crossfade, Android playback, Termux service controls, backup and transfer suites remain enabled.
+
+## Changes in 0.6.0
+
+- Library and Discover search sit above the banner. Search stays visible while scrolling and retains focus, selection and typing during refresh.
+- Compact banner, mix cards and collection controls leave room for songs. The empty mini-player is hidden on phones until music is queued.
+- Smaller adaptive Now Playing artwork and bounded metadata keep the main transport controls visible on small screens.
+- An empty local search can hand its query to Discover for review before an online search.
+- Typing a library search clears decorative sections out of the way; clearing the query restores them. Online results appear above daily-discovery controls.
+- Phone collection controls fit on one row at 320 px, with 44 px shuffle/select targets. Short screens use smaller player artwork, including for long song titles.
+- Short phone screens condense the library banner so a complete song is visible above navigation. The keyboard Search key dismisses the local-search keyboard without starting playback.
+- Version 0.6.0 (code 7), with the existing playback, queue, import, transfer and Termux service behavior retained.
+
+The `search-layout.cjs` browser check covers search order, pinned search, first-song visibility, online-search handoff, refresh focus and compact transport at small phone sizes, including very long titles.
