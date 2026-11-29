@@ -88,7 +88,7 @@ const path = require('node:path');
     }
     await page.reload(); await page.waitForFunction(()=>libraryReady);
     assert.equal(await page.getByRole('searchbox',{name:'Filter playlists'}).inputValue(),'cafe evening');
-    await button('Café evening').click(); await button('Edit Café evening').click();
+    await page.locator('.playlist-grid').getByRole('button',{name:'Café evening',exact:true}).click(); await button('Edit Café evening').click();
     await page.getByRole('textbox',{name:'Playlist name',exact:true}).fill('Evening collection');
     await button('Move Blue up').click();
     assert.ok((await page.locator('.edit-status').textContent()).includes('Unsaved changes'));
