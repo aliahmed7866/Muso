@@ -432,7 +432,13 @@ body.is-filtering .hero, body.is-filtering .mix-shelf, body.is-filtering .mix-he
   .hero p { display: none; }
   .hero h1 { font-size: 26px; }
   .mix-card { min-height: 56px; padding-block: 8px; }
-  .mix-shelf { margin-bottom: 8px; }
+  .mix-shelf { grid-template-columns: repeat(4,minmax(180px,1fr)); margin-bottom: 8px; }
+  body[data-view=library] .hero { min-height: 0; padding: 6px 12px; }
+  body[data-view=library] .hero h1 { font-size: 20px; margin: 0; }
+  body[data-view=library] .hero #summary { display: none; }
+  body[data-view=library] .hero .record { width: 64px; right: 8px; }
+  #body { margin-top: 10px; }
+  .browse-modes { margin-bottom: 8px; }
   .now-art { width: min(180px,20dvh); }
   .now-playing { gap: 10px; }
   .now-details h3 { font-size: 20px; }

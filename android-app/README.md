@@ -91,6 +91,7 @@ Regression coverage includes a 12,004-song library, search beyond rendered rows,
 - An empty local search can hand its query to Discover for review before an online search.
 - Typing a library search clears decorative sections out of the way; clearing the query restores them. Online results appear above daily-discovery controls.
 - Phone collection controls fit on one row at 320 px, with 44 px shuffle/select targets. Short screens use smaller player artwork, including for long song titles.
+- Short phone screens condense the library banner so a complete song is visible above navigation. The keyboard Search key dismisses the local-search keyboard without starting playback.
 - Version 0.6.0 (code 7), with the existing playback, queue, import, transfer and Termux service behavior retained.
 
 The `search-layout.cjs` browser check covers search order, pinned search, first-song visibility, online-search handoff, refresh focus and compact transport at small phone sizes, including very long titles.

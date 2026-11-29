@@ -727,6 +727,9 @@ function renderView() {
     }
   }
   input.oninput = () => { filter = input.value; renderList(); };
+  input.onkeydown = event => {
+    if (event.key === 'Enter') { event.preventDefault(); input.blur(); }
+  };
   sort.onchange = () => { sortOrder = sort.value; renderList(); };
   toolbar.append(sort);
   const collectionActions = node('div', undefined, 'actions collection-actions');
