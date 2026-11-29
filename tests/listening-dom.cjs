@@ -51,6 +51,7 @@ async function until(predicate) {
     audio.pause = () => { paused = true; audio.dispatchEvent(new w.Event('pause')); };
     audio.load = () => {};
     w.eval(fs.readFileSync(path.join(__dirname, '../static/sound.js'), 'utf8'));
+    w.eval(fs.readFileSync(path.join(__dirname, '../static/mixes.js'), 'utf8'));
     w.eval(fs.readFileSync(path.join(__dirname, '../static/app.js'), 'utf8') + '\nwindow.testSleep = {restoreSleep, setSleep, resumeAfterReload}; window.testNetwork = {api, searchInto}; window.testUI = {refresh, position};');
     const saved = () => JSON.parse(w.localStorage.getItem('muso.playback.v1'));
     const library = async () => (await fetch(url + '/api/library')).json();
@@ -138,7 +139,7 @@ async function until(predicate) {
     await click('Undo queue change', dialog);
     assert.deepEqual(saved().queue, original);
     await click('Save as playlist', dialog);
-    dialog.querySelector('input').value = 'Listening session';
+    dialog.querySelector('[aria-label="New playlist name"]').value = 'Listening session';
     dialog.querySelector('form').dispatchEvent(new w.Event('submit', {cancelable: true}));
     await until(async () => (await library()).playlists.length === 2);
     assert.equal((await library()).playlists[1].tracks.length, 4);

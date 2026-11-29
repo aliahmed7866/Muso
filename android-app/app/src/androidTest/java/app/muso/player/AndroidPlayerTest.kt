@@ -124,10 +124,24 @@ class AndroidPlayerTest {
             onWebView().withElement(findElement(Locator.CSS_SELECTOR, "[data-view='playlists']")).perform(webClick())
             onWebView().withElement(findElement(Locator.CSS_SELECTOR, ".playlist-card[aria-label='Android test']")).perform(webClick())
             expectHeading("Android test")
+            scenario.recreate()
+            expectHeading("Android test")
+            scenario.onActivity { assertEquals(android.media.AudioManager.STREAM_MUSIC, it.volumeControlStream) }
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             expectHeading("Your playlists.")
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             expectHeading("Your rotation.")
+            onWebView().withElement(findElement(Locator.CSS_SELECTOR, ".track[data-track-id='$id1'] .actions button:last-child")).perform(webClick())
+            onWebView().withElement(findElement(Locator.XPATH, "//button[text()='Instant mix from this song']")).perform(webClick())
+            waitFor {
+                try {
+                    onWebView().withElement(findElement(Locator.ID, "dialog-title")).check(webMatches(getText(), containsString("Instant mix")))
+                    true
+                } catch (_: Throwable) { false }
+            }
+            onWebView().withElement(findElement(Locator.CSS_SELECTOR, ".mix-preview")).check(webMatches(getText(), containsString("Android first")))
+            screenshot("instant-mix", scenario)
+            onWebView().withElement(findElement(Locator.ID, "close")).perform(webClick())
             val future = main { MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java))).buildAsync() }
             val controller = future.get(30, TimeUnit.SECONDS)
             fun command(request: JSONObject): JSONObject {

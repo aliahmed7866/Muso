@@ -1,0 +1,12 @@
+{
+  "format": "muso-portable-1",
+  "tracks": [
+    {"id":"legacy-a","filename":"legacy-a.mp3","title":"Legacy favourite","artist":"Old Artist","album":"Old Album","genre":"Jazz","duration":180,"source":"local","liked":1,"plays":8,"last_played":1600000000,"created":1500000000},
+    {"id":"legacy-b","filename":"legacy-b.webm","title":"Legacy download","artist":"Another Artist","duration":210,"source":"youtube","source_url":"https://www.youtube.com/watch?v=abcdefghijk","liked":0,"plays":2,"last_played":1600000001,"created":1500000001}
+  ],
+  "playlists": [{"id":"old-playlist","name":"Old favourites","created":1500000002,"tracks":["legacy-b","legacy-a"]}],
+  "events": [
+    {"track_id":"legacy-a","title":"Legacy favourite","artist":"Old Artist","played_at":1600000000},
+    {"track_id":"legacy-b","title":"Legacy download","artist":"Another Artist","played_at":1600000001}
+  ]
+}

@@ -33,21 +33,19 @@ jobs:
           cache-read-only: false
       - name: Build and lint APK
         working-directory: android-app
-        run: gradle :app:assembleDebug :app:assembleRelease :app:lintDebug :app:assembleDebugAndroidTest --stacktrace
+        run: gradle :app:assembleEmulatorDebug :app:assemblePhoneRelease :app:lintEmulatorDebug :app:lintPhoneRelease :app:assembleEmulatorDebugAndroidTest --stacktrace
       - name: Package signing tools
         run: |
           mkdir -p signing-tools
           cp "$ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" signing-tools/
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs android-app/app/build/outputs/apk/debug/app-debug.apk
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging android-app/app/build/outputs/apk/debug/app-debug.apk | sed -n '1,5p;/^application-label:/p'
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging android-app/app/build/outputs/apk/release/app-release-unsigned.apk | sed -n '1,5p;/^application-label:/p'
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs android-app/app/build/outputs/apk/emulator/debug/app-emulator-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging android-app/app/build/outputs/apk/emulator/debug/app-emulator-debug.apk | sed -n '1,5p;/^application-label:/p;/^native-code:/p'
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging android-app/app/build/outputs/apk/phone/release/app-phone-release-unsigned.apk | sed -n '1,5p;/^application-label:/p;/^native-code:/p'
       - uses: actions/upload-artifact@v4
         with:
           name: muso-android-apks
           path: |
-            android-app/app/build/outputs/apk/debug/*.apk
-            android-app/app/build/outputs/apk/release/*.apk
-            android-app/app/build/outputs/apk/androidTest/debug/*.apk
+            android-app/app/build/outputs/apk/**/*.apk
             signing-tools/apksigner.jar
           if-no-files-found: error
           retention-days: 14
@@ -64,10 +62,11 @@ jobs:
           profile: pixel_2
           disable-animations: true
           script: |
-            cd android-app && gradle :app:connectedDebugAndroidTest --stacktrace
+            cd android-app && gradle :app:connectedEmulatorDebugAndroidTest --stacktrace
             mkdir -p android-app/screenshots && adb pull /sdcard/Download/muso-library.png android-app/screenshots/library.png && adb pull /sdcard/Download/muso-now-playing.png android-app/screenshots/now-playing.png
             adb pull /sdcard/Download/muso-transfer-guide.png android-app/screenshots/transfer-guide.png && adb pull /sdcard/Download/muso-transfer-preview.png android-app/screenshots/transfer-preview.png && adb pull /sdcard/Download/muso-transfer-result.png android-app/screenshots/transfer-result.png
             adb pull /sdcard/Download/muso-audio-import-result.png android-app/screenshots/audio-import-result.png
+            adb pull /sdcard/Download/muso-instant-mix.png android-app/screenshots/instant-mix.png
       - uses: actions/upload-artifact@v4
         if: always()
         with:

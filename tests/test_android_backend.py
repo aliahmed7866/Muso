@@ -89,6 +89,22 @@ class AndroidBackendTests(unittest.TestCase):
         self.assertTrue(archive.exists(), 'Native transfer manager owns staged archive lifetime')
         with self.assertRaises(ValueError): android_backend.preview_backup(str(Path(self.temp.name, 'outside.zip')))
 
+    def test_legacy_backup_through_android_transfer_api(self):
+        import zipfile
+        folder = Path(self.temp.name, 'transfers'); folder.mkdir()
+        archive = folder / 'legacy.zip'
+        metadata = json.loads((ROOT / 'tests/fixtures/muso-portable-1-legacy.json').read_text())
+        with zipfile.ZipFile(archive, 'w') as output:
+            output.writestr('muso-backup.json', json.dumps(metadata))
+            for track in metadata['tracks']:
+                output.writestr('media/' + track['filename'], ('legacy ' + track['id']).encode())
+        self.assertEqual(2, json.loads(android_backend.preview_backup(str(archive)))['tracks'])
+        self.assertEqual(2, json.loads(android_backend.import_backup(str(archive)))['saved'])
+        self.assertEqual(2, json.loads(android_backend.import_backup(str(archive)))['duplicates'])
+        library = self.api('library')['data']
+        self.assertEqual(2, len(library['tracks']))
+        self.assertEqual(2, len(library['playlists'][0]['tracks']))
+
     def test_requested_queue_lookup_is_bounded_and_preserves_occurrences(self):
         from contextlib import contextmanager
         store = android_backend._store

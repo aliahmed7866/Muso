@@ -72,6 +72,65 @@ const path = require('node:path');
     const play=await page.locator('#np-play').boundingBox();
     await capture('compact-player-long-title');
     assert.ok(play.y+play.height<568,'Long metadata must not hide transport');
+    await button('Close').click();
+    await page.evaluate(async()=>{
+      pausePlayback();
+      await api('playlists','POST',{name:'Café evening',tracks:['0','1','2']});
+      await refresh();
+    });
+    await button('Playlists').click();
+    for(const [width,height] of [[320,568],[390,844],[1280,900]]) {
+      await page.setViewportSize({width,height});
+      await page.getByRole('searchbox',{name:'Filter playlists'}).fill('cafe evening');
+      assert.equal(await page.locator('.playlist-card').count(),1);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+      const card=await page.locator('.playlist-card').boundingBox();
+      const player=await page.locator('footer').boundingBox();
+      assert.ok(card.y+card.height<=player.y,'Playlist name and song count remain above the player at '+width);
+      await capture('playlist-search-'+width);
+    }
+    await page.reload(); await page.waitForFunction(()=>libraryReady);
+    assert.equal(await page.getByRole('searchbox',{name:'Filter playlists'}).inputValue(),'cafe evening');
+    await page.locator('.playlist-grid').getByRole('button',{name:'Café evening',exact:true}).click(); await button('Edit Café evening').click();
+    await page.getByRole('textbox',{name:'Playlist name',exact:true}).fill('Evening collection');
+    await button('Move Blue up').click();
+    assert.ok((await page.locator('.edit-status').textContent()).includes('Unsaved changes'));
+    page.once('dialog', d=>d.dismiss()); await button('Close').click();
+    assert.equal(await page.locator('#dialog').isVisible(),true);
+    for(const [width,height] of [[320,568],[390,844]]) {
+      await page.setViewportSize({width,height});
+      assert.equal(await page.locator('#dialog').evaluate(d=>d.scrollWidth<=d.clientWidth),true);
+      await capture('playlist-edit-'+width);
+    }
+    await button('Undo edits').click(); await button('Close').click();
+    await button('Library').click();
+    await page.setViewportSize({width:390,height:844});
+    await page.evaluate(()=>scrollTo(0,900));
+    const scrollBefore=await page.evaluate(()=>scrollY);
+    await page.reload(); await page.waitForFunction(()=>libraryReady);
+    assert.ok(Math.abs((await page.evaluate(()=>scrollY))-scrollBefore)<5,'Reload restores library scroll');
+    assert.equal(await page.evaluate(()=>audio.paused),true,'Browsing recovery stays paused');
+    await button('Discover').click(); await button('Create instant mix').click();
+    await page.waitForSelector('.mix-preview li');
+    for(const [width,height] of [[320,568],[390,844],[1280,900]]) {
+      await page.setViewportSize({width,height});
+      assert.equal(await page.locator('#dialog').evaluate(d=>d.scrollWidth<=d.clientWidth),true);
+      const mixPlay=await button('Play mix').boundingBox();
+      assert.ok(mixPlay.y+mixPlay.height<height,'Mix actions fit on '+width+'x'+height);
+      await capture('instant-mix-'+width);
+    }
+    await page.getByRole('combobox',{name:'Mix length',exact:true}).selectOption('15');
+    assert.equal(await page.locator('.mix-preview li').count(),15);
+    await page.getByRole('combobox',{name:'Mix style',exact:true}).selectOption('unheard');
+    assert.equal(await page.evaluate(()=>audio.paused),true);
+    await button('Close').click();
+    await page.setViewportSize({width:320,height:568});
+    await page.evaluate(()=>instantMix(current));
+    assert.ok((await page.locator('.mix-preview strong').first().textContent()).length>250,'Long seed metadata stays intact in the preview');
+    const seededPlay=await button('Play mix').boundingBox();
+    assert.ok(seededPlay.y+seededPlay.height<568,'Long seed titles must not hide Play mix');
+    await capture('instant-mix-long-seed-320');
+    await button('Close').click();
     assert.deepEqual(errors,[]);
     console.log('PASS: high and sticky search; immediate song access; online-search handoff; focus preservation; compact transport and long titles');
   } finally {if(browser)await browser.close();server.kill();}

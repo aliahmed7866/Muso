@@ -105,6 +105,14 @@ header .primary { margin-left: 7px; }
 .selection-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 14px; margin-block: 12px; border: 1px solid #737d55; border-radius: 14px; background: #252b21; }
 .selection-bar strong { flex-basis: 100%; color: var(--lime); }
 .stack { display: grid; gap: 12px; }
+.instant-mix>p { margin: 0; overflow-wrap: anywhere; }
+.mix-settings { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 8px; }
+.mix-settings select { min-width: 0; width: 100%; }
+.mix-preview { padding-left: 26px; margin: 0; }
+.mix-preview li { padding: 9px 0 9px 4px; border-bottom: 1px solid var(--line); }
+.mix-preview strong, .mix-preview small { display: block; overflow-wrap: anywhere; }
+.mix-preview small { color: var(--muted); margin-top: 4px; }
+.local-mix-card { margin-bottom: 16px; }
 #audio-import-status { display: grid; gap: 10px; overflow-wrap: anywhere; }
 #audio-import-status p { margin: 0; }
 #audio-import-status progress { width: 100%; accent-color: var(--lime); }
@@ -123,6 +131,10 @@ header .primary { margin-left: 7px; }
 .playlist-card .cover { width: 100%; height: auto; aspect-ratio: 1.2; border-radius: 16px; margin-bottom: 4px; }
 .playlist-card strong { overflow-wrap: anywhere; }
 .playlist-card small { font-weight: 400; }
+.playlist-choice { display: grid; justify-content: stretch; text-align: left; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.playlist-choice small { color: var(--muted); font-weight: 400; }
+.playlist-editor-controls { padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.edit-status { margin-block: 10px; }
 footer { position: fixed; z-index: 3; bottom: 0; left: 0; right: 0; background: #1b1f24; border-top: 1px solid #3a4149; padding: 13px 24px max(13px,env(safe-area-inset-bottom)); display: grid; grid-template-columns: minmax(120px,1fr) minmax(250px,1.6fr) minmax(110px,1fr); align-items: center; gap: 20px; }
 .now { border-radius: 12px; }
 .now strong { font-size: 13px; }
@@ -438,6 +450,15 @@ body.is-filtering .hero, body.is-filtering .mix-shelf, body.is-filtering .mix-he
   body[data-view=library] .hero h1 { font-size: 20px; margin: 0; }
   body[data-view=library] .hero #summary { display: none; }
   body[data-view=library] .hero .record { width: 64px; right: 8px; }
+  body[data-view=playlists] .hero { min-height: 0; padding: 6px 12px; }
+  body[data-view=playlists] .hero h1 { font-size: 20px; margin: 0; }
+  body[data-view=playlists] .hero #summary { display: none; }
+  body[data-view=playlists] .hero .record { width: 64px; right: 8px; }
+  .playlist-grid { grid-template-columns: 1fr; margin-top: 12px; }
+  .playlist-card { grid-template-columns: 56px minmax(0,1fr); grid-template-rows: auto auto; column-gap: 12px; row-gap: 4px; padding: 8px; }
+  .playlist-card .cover { width: 56px; grid-row: 1 / 3; aspect-ratio: 1; border-radius: 12px; margin: 0; }
+  .playlist-card strong { align-self: end; }
+  .playlist-card small { align-self: start; }
   #body { margin-top: 10px; }
   .browse-modes { margin-bottom: 8px; }
   .now-art { width: min(180px,20dvh); }

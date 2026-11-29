@@ -1,6 +1,25 @@
-# Muso Android 0.6 — search-first library and compact player
+# Muso Android 0.8 — offline instant mixes and a smaller phone APK
 
 This APK bundles the existing Muso interface and Flask library logic in the app with Chaquopy. Requests run in process: **no Termux, localhost server, port, shell or separate installation is required**. Native Media3 ExoPlayer and a MediaSessionService own audio playback, the queue, media notification, Bluetooth transport, audio focus, headphones disconnect handling, sleep timers and listening counts. Closing/recreating the screen does not own or stop music.
+
+## Changes in 0.8.0
+
+- **Instant mix** makes a 15, 30 or 60-song queue entirely from saved music. Choose Balanced, More favourites or More first listens. Seed it from a song's menu or start from Discover; preview before playing, queuing or saving a playlist.
+- Mixes use artist/genre matches, likes, listening recency and artist spacing. They need no account, paid API, downloaded model or new dependency. Play mix respects the preview order and exits single-song repeat. Preview does not disturb playback.
+- The old song-menu discovery shortcut is replaced by the offline mix. The existing online download option remains, now explicitly labelled **Download up to 5 similar songs**. Daily Discovery remains optional.
+- Separate `phone` and `emulator` build flavors exclude x86_64 and its Python assets from the ARM64 phone APK. The package, app label and retained personal signing identity stay the same.
+- Portable backup format remains **muso-portable-1**. Frozen legacy archive tests cover old metadata with missing optional fields, likes, play counts, playlist order, history, duplicate-safe reimport and export/reimport. The Android transfer API is covered too. Existing music is retained.
+- Version 0.8.0 (code 9). Includes all 0.7 refinements.
+
+## Changes in 0.7.0
+
+- Search playlists by name with accent-insensitive, multi-word matching. Sort by name or song count; render 60 cards at a time and load more as needed.
+- Short phone screens use compact playlist rows so names and song counts remain above the player controls.
+- Find a playlist quickly in **Add to playlist**. Existing membership is labelled, duplicate additions are disabled, and large collections are paged.
+- Playlist editing shows unsaved changes and offers **Undo edits**. Android Back, Close and Escape ask before discarding a changed draft. Saving blocks dismissal until the request finishes; a failed or conflicting save keeps the draft.
+- Restore the last collection, search, sort, artist/album/genre group, loaded pages and scroll position after a reload or Activity recreation. Stale or corrupt context falls back safely; imports/discover deep links take precedence. Browsing recovery never starts playback.
+- Hardware volume buttons adjust music volume while Muso is open, including when paused.
+- Version 0.7.0 (code 8), retaining the personal package and requiring the same personal signing key for an in-place update.
 
 ## Changes in 0.4.0
 
@@ -24,9 +43,9 @@ This APK bundles the existing Muso interface and Flask library logic in the app 
 
 ## Install / compatibility
 
-**Personal installation:** version 0.6 uses `app.muso.player.personal`, labelled **Muso**, and is signed outside CI with a retained personal keystore. Keep the supplied private signing backup for future updates. It installs alongside earlier Muso/Preview packages; their original signing keys are still required to update those packages. Move music using **Save Android backup** in the old app, then import the complete ZIP under **Transfer & backup** in the new one. Verify the imported music before removing an old app. A JSON catalogue alone contains no audio.
+**Personal installation:** version 0.8 uses `app.muso.player.personal`, labelled **Muso**, and is signed outside CI with a retained personal keystore. Keep the supplied private signing backup for future updates. It installs alongside earlier Muso/Preview packages; their original signing keys are still required to update those packages. Move music using **Save Android backup** in the old app, then import the complete ZIP under **Transfer & backup** in the new one. Verify the imported music before removing an old app. A JSON catalogue alone contains no audio.
 
-Android 8 or newer on **64-bit ARM phones** (plus x86_64 emulators), with a current Android System WebView. Install the signed release APK supplied with this work. If Android reports an incompatible existing package, the old debug preview has a different signing certificate; Android will not install one certificate over another. Export any app-owned data before removing an existing version. The older 0.1 preview only read phone music and never owned those audio files.
+Android 8 or newer on **64-bit ARM phones** (a separate x86_64 build is used for emulator tests), with a current Android System WebView. Install the signed release APK supplied with this work. If Android reports an incompatible existing package, the old debug preview has a different signing certificate; Android will not install one certificate over another. Export any app-owned data before removing an existing version. The older 0.1 preview only read phone music and never owned those audio files.
 
 ## Bring your Termux library over
 
@@ -42,14 +61,16 @@ Transfers preserve songs without re-encoding, playlists, likes and listening his
 
 ## Build and signing
 
-GitHub Actions → **Muso Android APK** on `main` or `refine/android-0.6` builds the personal package's debug and unsigned release APKs (`musoPersonal=true`), runs Android lint, then runs an API 35 emulator instrumentation test. The `muso-android-apks` artifact also contains `apksigner.jar`; the reports artifact contains device test reports and screenshots.
+GitHub Actions → **Muso Android APK** on `main` or `refine/android-0.8` builds the personal package's x86_64 emulator debug and ARM64 phone unsigned release APKs (`musoPersonal=true`), runs Android lint, then runs an API 35 emulator instrumentation test. The `muso-android-apks` artifact also contains `apksigner.jar`; the reports artifact contains device test reports and screenshots.
 
 Local build: JDK 17, Python 3.13, Gradle 8.13, Android SDK 35:
 
 ```bash
 cd android-app
-gradle :app:assembleRelease :app:lintDebug -PmusoPersonal=true
+gradle :app:assemblePhoneRelease :app:lintPhoneRelease -PmusoPersonal=true
 ```
+
+The unsigned phone APK is `app/build/outputs/apk/phone/release/app-phone-release-unsigned.apk`. For device tests use `:app:connectedEmulatorDebugAndroidTest`.
 
 The personal package is the default and is named **Muso**, without a Preview label. Use `-PmusoPersonal=false` only to build the original `app.muso.player` release package (debug then uses `.debug`). No private key is stored in the repository or uploaded in CI artifacts.
 

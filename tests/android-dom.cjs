@@ -76,7 +76,7 @@ async function until(predicate) {
         } catch (e) {w.MusoAndroid.resolve(id,null,e.message);}
       },1);
     }};
-    for (const file of ['android.js','sound.js','app.js']) w.eval(fs.readFileSync(path.join(__dirname,'../static',file),'utf8') + (file === 'app.js' ? '\nwindow.testQueue = addToQueue; window.testRepeat = setRepeat;' : ''));
+    for (const file of ['android.js','sound.js','mixes.js','app.js']) w.eval(fs.readFileSync(path.join(__dirname,'../static',file),'utf8') + (file === 'app.js' ? '\nwindow.testQueue = addToQueue; window.testRepeat = setRepeat;' : ''));
     await until(() => d.querySelectorAll('.track').length === 4);
     assert.equal(d.getElementById('install').hidden,true);
     const click = async text => { const el=[...d.querySelectorAll('button')].find(b=>(b.getAttribute('aria-label')||b.textContent)===text);assert.ok(el,text);el.click();await wait(30);};
@@ -95,6 +95,15 @@ async function until(predicate) {
     back(); assert.equal(d.querySelector('[aria-label="Select Amber"]'), null);
     assert.equal(d.querySelector('[aria-label="Filter songs"]').value, 'Amber');
     back(); assert.equal(d.querySelector('[aria-label="Filter songs"]').value, '');
+    assert.equal(heading(), 'Sample playlist');
+    await click('Edit Sample playlist');
+    const playlistName = d.querySelector('[aria-label="Playlist name"]');
+    playlistName.value = 'Unfinished name'; playlistName.dispatchEvent(new w.Event('input'));
+    w.confirm = () => false;
+    back(); assert.equal(d.getElementById('dialog').open, true);
+    assert.equal(playlistName.value, 'Unfinished name');
+    w.confirm = () => true;
+    back(); assert.equal(d.getElementById('dialog').open, false);
     assert.equal(heading(), 'Sample playlist');
     back(); assert.equal(heading(), 'Your playlists.');
     back(); assert.equal(heading(), 'Your rotation.');
@@ -178,6 +187,26 @@ async function until(predicate) {
     await skipping;
     await until(()=>state.current==='1'&&state.repeat===2);
     assert.deepEqual(state.ids,['0','1','2'],'Rapid repeat changes must not rewrite a pre-skip queue');
+    d.getElementById('dialog').close();
+    await click('Library'); await click('Options for Coral'); await click('Instant mix from this song');
+    await until(()=>d.getElementById('dialog-title').textContent==='Instant mix');
+    const previewTitles=[...d.querySelectorAll('.mix-preview strong')].map(el=>el.textContent);
+    assert.equal(previewTitles[0],'Coral'); assert.equal(previewTitles.length,4);
+    assert.equal(state.current,'1','Preview must not interrupt the existing song');
+    assert.deepEqual(state.ids,['0','1','2'],'Preview must retain the existing queue');
+    const expectedMix=previewTitles.map(title=>String(['Amber','Blue','Coral','Dawn'].indexOf(title)));
+    await click('Play mix'); await until(()=>state.current==='2');
+    assert.deepEqual(state.ids,expectedMix,'Native playback follows the preview exactly');
+    assert.equal(state.repeat,0,'Play mix exits single-song repeat'); assert.equal(state.shuffle,false);
+    await click('Discover'); await click('Create instant mix');
+    await until(()=>d.querySelector('.mix-preview'));
+    await click('Save to playlist');
+    d.querySelector('[aria-label="New playlist name"]').value='Offline mix';
+    d.querySelector('#dialog form').dispatchEvent(new w.Event('submit',{cancelable:true}));
+    await until(()=>!d.getElementById('dialog').open);
+    const mixedLibrary=await (await fetch(url+'/api/library')).json();
+    assert.equal(mixedLibrary.playlists.find(p=>p.name==='Offline mix').tracks.length,4);
+    console.log('PASS: offline mix preview, native play order, repeat reset and playlist saving');
     console.log('PASS: Next + repeat race;  Android Back, library hierarchy and playback preservation; transfer preview, explicit start, progress, reconnect, results and retry; native bridge, full library, controls, queue, background state reconciliation, no web audio, refresh preservation');
   } catch (error) {console.error(logs);throw error;}
   finally {dom?.window.close();server.kill('SIGTERM');}
