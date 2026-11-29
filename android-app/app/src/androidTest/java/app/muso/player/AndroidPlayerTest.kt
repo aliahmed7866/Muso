@@ -61,7 +61,7 @@ class AndroidPlayerTest {
             context.stopService(android.content.Intent(context, PlaybackService::class.java))
             @Suppress("DEPRECATION")
             val running = context.getSystemService(android.app.ActivityManager::class.java).getRunningServices(Int.MAX_VALUE)
-            running.none { it.service.className == PlaybackService::class.java.name }
+            running.none { it.service.className == PlaybackService::class.java.name } && main { PlaybackService.activeInstances == 0 }
         }
     }
     private fun screenshot(name: String, scenario: ActivityScenario<MainActivity>) {

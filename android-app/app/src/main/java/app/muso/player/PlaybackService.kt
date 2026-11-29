@@ -31,7 +31,13 @@ import java.io.File
 
 @UnstableApi
 class PlaybackService : MediaSessionService() {
-    companion object { const val COMMAND = "app.muso.player.CONTROL" }
+    companion object {
+        const val COMMAND = "app.muso.player.CONTROL"
+        // Main-thread lifecycle count lets recovery tests wait for actual teardown,
+        // rather than the earlier removal of Android's running-service record.
+        internal var activeInstances = 0
+            private set
+    }
     private lateinit var player: ExoPlayer
     private lateinit var session: MediaSession
     private val handler = Handler(Looper.getMainLooper())
@@ -77,6 +83,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstances++
         player = ExoPlayer.Builder(this).build().apply {
             setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             setHandleAudioBecomingNoisy(true)
@@ -338,11 +345,13 @@ class PlaybackService : MediaSessionService() {
     }
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession = session
     override fun onDestroy() {
-        persist()
-        handler.removeCallbacksAndMessages(null)
-        equalizer?.release()
-        session.release()
-        player.release()
-        super.onDestroy()
+        try {
+            persist()
+            handler.removeCallbacksAndMessages(null)
+            equalizer?.release()
+            session.release()
+            player.release()
+            super.onDestroy()
+        } finally { activeInstances-- }
     }
 }
