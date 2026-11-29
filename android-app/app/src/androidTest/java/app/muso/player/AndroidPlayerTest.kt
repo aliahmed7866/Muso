@@ -51,12 +51,15 @@ class AndroidPlayerTest {
         assertTrue(message(), predicate())
     }
     private fun stopServiceForRecovery(controller: MediaController) {
-        // Finish pending player/notification updates before testing a new service instance.
-        // stop() retains the queue and position; clearMediaItems() would invalidate this test.
         main { controller.stop() }
         waitFor { main { controller.playbackState == androidx.media3.common.Player.STATE_IDLE } }
-        // The controller reports IDLE before Media3 removes its notification.
-        // Let that asynchronous update finish before destroying the service.
+        val playbackPrefs = context.getSharedPreferences("native-playback", android.content.Context.MODE_PRIVATE)
+        val queuePrefs = context.getSharedPreferences("native-queue", android.content.Context.MODE_PRIVATE)
+        val savedState = playbackPrefs.getString("state", "{}")
+        val savedQueue = queuePrefs.getString("queue", null)
+        // Media3 retains the notification for an idle non-empty timeline. Retain
+        // the persisted recovery snapshot while removing the live session cleanly.
+        main { controller.clearMediaItems() }
         waitFor { context.getSystemService(android.app.NotificationManager::class.java).activeNotifications.isEmpty() }
         instrumentation.waitForIdleSync()
         main { controller.release() }
@@ -66,8 +69,9 @@ class AndroidPlayerTest {
             val running = context.getSystemService(android.app.ActivityManager::class.java).getRunningServices(Int.MAX_VALUE)
             running.none { it.service.className == PlaybackService::class.java.name } && main { PlaybackService.activeInstances == 0 }
         }
+        assertTrue(playbackPrefs.edit().putString("state", savedState).commit())
+        assertTrue(queuePrefs.edit().putString("queue", savedQueue).commit())
     }
-
     private fun findWeb(view: View): WebView? {
         if (view is WebView) return view
         if (view is ViewGroup) for (index in 0 until view.childCount) findWeb(view.getChildAt(index))?.let { return it }
