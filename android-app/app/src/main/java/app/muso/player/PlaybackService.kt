@@ -270,7 +270,8 @@ class PlaybackService : MediaSessionService() {
             }.getOrDefault(emptyList())
             handler.post {
                 continuationPending = false
-                if (destroyed || generation != continuationGeneration || timeline != timelineKey || !canExtendQueue()) return@post
+                if (destroyed || generation != continuationGeneration || timeline != timelineKey ||
+                    player.currentMediaItemIndex != index || player.currentMediaItem?.mediaId != current || !canExtendQueue()) return@post
                 nextContinuationCheck = SystemClock.elapsedRealtime() + 30000
                 if (additions.isEmpty()) return@post
                 val wasEnded = player.playbackState == Player.STATE_ENDED
