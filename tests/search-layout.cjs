@@ -72,6 +72,41 @@ const path = require('node:path');
     const play=await page.locator('#np-play').boundingBox();
     await capture('compact-player-long-title');
     assert.ok(play.y+play.height<568,'Long metadata must not hide transport');
+    await button('Close').click();
+    await page.evaluate(async()=>{
+      pausePlayback();
+      await api('playlists','POST',{name:'Café evening',tracks:['0','1','2']});
+      await refresh();
+    });
+    await button('Playlists').click();
+    for(const [width,height] of [[320,568],[390,844],[1280,900]]) {
+      await page.setViewportSize({width,height});
+      await page.getByRole('searchbox',{name:'Filter playlists'}).fill('cafe evening');
+      assert.equal(await page.locator('.playlist-card').count(),1);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+      await capture('playlist-search-'+width);
+    }
+    await page.reload(); await page.waitForFunction(()=>libraryReady);
+    assert.equal(await page.getByRole('searchbox',{name:'Filter playlists'}).inputValue(),'cafe evening');
+    await button('Café evening').click(); await button('Edit Café evening').click();
+    await page.getByRole('textbox',{name:'Playlist name',exact:true}).fill('Evening collection');
+    await button('Move Blue up').click();
+    assert.ok((await page.locator('.edit-status').textContent()).includes('Unsaved changes'));
+    page.once('dialog', d=>d.dismiss()); await button('Close').click();
+    assert.equal(await page.locator('#dialog').isVisible(),true);
+    for(const [width,height] of [[320,568],[390,844]]) {
+      await page.setViewportSize({width,height});
+      assert.equal(await page.locator('#dialog').evaluate(d=>d.scrollWidth<=d.clientWidth),true);
+      await capture('playlist-edit-'+width);
+    }
+    await button('Undo edits').click(); await button('Close').click();
+    await button('Library').click();
+    await page.setViewportSize({width:390,height:844});
+    await page.evaluate(()=>scrollTo(0,900));
+    const scrollBefore=await page.evaluate(()=>scrollY);
+    await page.reload(); await page.waitForFunction(()=>libraryReady);
+    assert.ok(Math.abs((await page.evaluate(()=>scrollY))-scrollBefore)<5,'Reload restores library scroll');
+    assert.equal(await page.evaluate(()=>audio.paused),true,'Browsing recovery stays paused');
     assert.deepEqual(errors,[]);
     console.log('PASS: high and sticky search; immediate song access; online-search handoff; focus preservation; compact transport and long titles');
   } finally {if(browser)await browser.close();server.kill();}

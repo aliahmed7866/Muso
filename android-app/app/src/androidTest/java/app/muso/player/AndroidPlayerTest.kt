@@ -124,6 +124,9 @@ class AndroidPlayerTest {
             onWebView().withElement(findElement(Locator.CSS_SELECTOR, "[data-view='playlists']")).perform(webClick())
             onWebView().withElement(findElement(Locator.CSS_SELECTOR, ".playlist-card[aria-label='Android test']")).perform(webClick())
             expectHeading("Android test")
+            scenario.recreate()
+            expectHeading("Android test")
+            scenario.onActivity { assertEquals(android.media.AudioManager.STREAM_MUSIC, it.volumeControlStream) }
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             expectHeading("Your playlists.")
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }

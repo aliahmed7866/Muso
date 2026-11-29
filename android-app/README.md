@@ -1,6 +1,15 @@
-# Muso Android 0.6 — search-first library and compact player
+# Muso Android 0.7 — faster playlists and browsing recovery
 
 This APK bundles the existing Muso interface and Flask library logic in the app with Chaquopy. Requests run in process: **no Termux, localhost server, port, shell or separate installation is required**. Native Media3 ExoPlayer and a MediaSessionService own audio playback, the queue, media notification, Bluetooth transport, audio focus, headphones disconnect handling, sleep timers and listening counts. Closing/recreating the screen does not own or stop music.
+
+## Changes in 0.7.0
+
+- Search playlists by name with accent-insensitive, multi-word matching. Sort by name or song count; render 60 cards at a time and load more as needed.
+- Find a playlist quickly in **Add to playlist**. Existing membership is labelled, duplicate additions are disabled, and large collections are paged.
+- Playlist editing shows unsaved changes and offers **Undo edits**. Android Back, Close and Escape ask before discarding a changed draft. Saving blocks dismissal until the request finishes; a failed or conflicting save keeps the draft.
+- Restore the last collection, search, sort, artist/album/genre group, loaded pages and scroll position after a reload or Activity recreation. Stale or corrupt context falls back safely; imports/discover deep links take precedence. Browsing recovery never starts playback.
+- Hardware volume buttons adjust music volume while Muso is open, including when paused.
+- Version 0.7.0 (code 8), retaining the personal package and requiring the same personal signing key for an in-place update.
 
 ## Changes in 0.4.0
 
@@ -24,7 +33,7 @@ This APK bundles the existing Muso interface and Flask library logic in the app 
 
 ## Install / compatibility
 
-**Personal installation:** version 0.6 uses `app.muso.player.personal`, labelled **Muso**, and is signed outside CI with a retained personal keystore. Keep the supplied private signing backup for future updates. It installs alongside earlier Muso/Preview packages; their original signing keys are still required to update those packages. Move music using **Save Android backup** in the old app, then import the complete ZIP under **Transfer & backup** in the new one. Verify the imported music before removing an old app. A JSON catalogue alone contains no audio.
+**Personal installation:** version 0.7 uses `app.muso.player.personal`, labelled **Muso**, and is signed outside CI with a retained personal keystore. Keep the supplied private signing backup for future updates. It installs alongside earlier Muso/Preview packages; their original signing keys are still required to update those packages. Move music using **Save Android backup** in the old app, then import the complete ZIP under **Transfer & backup** in the new one. Verify the imported music before removing an old app. A JSON catalogue alone contains no audio.
 
 Android 8 or newer on **64-bit ARM phones** (plus x86_64 emulators), with a current Android System WebView. Install the signed release APK supplied with this work. If Android reports an incompatible existing package, the old debug preview has a different signing certificate; Android will not install one certificate over another. Export any app-owned data before removing an existing version. The older 0.1 preview only read phone music and never owned those audio files.
 
@@ -42,7 +51,7 @@ Transfers preserve songs without re-encoding, playlists, likes and listening his
 
 ## Build and signing
 
-GitHub Actions → **Muso Android APK** on `main` or `refine/android-0.6` builds the personal package's debug and unsigned release APKs (`musoPersonal=true`), runs Android lint, then runs an API 35 emulator instrumentation test. The `muso-android-apks` artifact also contains `apksigner.jar`; the reports artifact contains device test reports and screenshots.
+GitHub Actions → **Muso Android APK** on `main` or `refine/android-0.7` builds the personal package's debug and unsigned release APKs (`musoPersonal=true`), runs Android lint, then runs an API 35 emulator instrumentation test. The `muso-android-apks` artifact also contains `apksigner.jar`; the reports artifact contains device test reports and screenshots.
 
 Local build: JDK 17, Python 3.13, Gradle 8.13, Android SDK 35:
 

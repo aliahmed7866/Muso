@@ -96,6 +96,15 @@ async function until(predicate) {
     assert.equal(d.querySelector('[aria-label="Filter songs"]').value, 'Amber');
     back(); assert.equal(d.querySelector('[aria-label="Filter songs"]').value, '');
     assert.equal(heading(), 'Sample playlist');
+    await click('Edit Sample playlist');
+    const playlistName = d.querySelector('[aria-label="Playlist name"]');
+    playlistName.value = 'Unfinished name'; playlistName.dispatchEvent(new w.Event('input'));
+    w.confirm = () => false;
+    back(); assert.equal(d.getElementById('dialog').open, true);
+    assert.equal(playlistName.value, 'Unfinished name');
+    w.confirm = () => true;
+    back(); assert.equal(d.getElementById('dialog').open, false);
+    assert.equal(heading(), 'Sample playlist');
     back(); assert.equal(heading(), 'Your playlists.');
     back(); assert.equal(heading(), 'Your rotation.');
     await click('Your favourites'); await click('Artists');

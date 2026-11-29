@@ -138,7 +138,7 @@ async function until(predicate) {
     await click('Undo queue change', dialog);
     assert.deepEqual(saved().queue, original);
     await click('Save as playlist', dialog);
-    dialog.querySelector('input').value = 'Listening session';
+    dialog.querySelector('[aria-label="New playlist name"]').value = 'Listening session';
     dialog.querySelector('form').dispatchEvent(new w.Event('submit', {cancelable: true}));
     await until(async () => (await library()).playlists.length === 2);
     assert.equal((await library()).playlists[1].tracks.length, 4);

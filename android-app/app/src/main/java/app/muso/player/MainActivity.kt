@@ -62,6 +62,7 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         TransferManager.initialize(applicationContext)
         AudioImportManager.initialize(applicationContext)
         window.statusBarColor = Color.rgb(16, 18, 24)

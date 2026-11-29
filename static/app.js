@@ -24,6 +24,9 @@ const recapMonth = new Date();
 recapMonth.setDate(1);
 const playbackKey = 'muso.playback.v1';
 const sleepKey = 'muso.sleep.v1';
+const browsingKey = 'muso.browsing.v1';
+let playlistSort = 'default', browsingTimer, dismissGuard = null;
+let playlistPage = {key: '', limit: 60};
 let libraryPage = {key: '', limit: 150};
 const queuePage = {limit: 150};
 const searchIndex = new WeakMap();
@@ -157,6 +160,8 @@ function toast(message) {
 
 function modal(title, ...content) {
   const sameSheet = dialog.open && $('dialog-title').textContent === title;
+  if (!sameSheet && dialog.open && dismissGuard && !dismissGuard()) return false;
+  if (!sameSheet) dismissGuard = null;
   const scroll = sameSheet ? dialog.scrollTop : 0;
   const focused = sameSheet && dialog.contains(document.activeElement) ? document.activeElement : null;
   const focusName = focused && (focused.getAttribute('aria-label') || focused.textContent);
@@ -173,6 +178,44 @@ function modal(title, ...content) {
   }
   // Keep long queues in place when editing; a different sheet starts at the top.
   dialog.scrollTop = scroll;
+  return true;
+}
+
+function closeSheet() {
+  if (!dismissGuard || dismissGuard()) dialog.close();
+}
+
+function saveBrowsing() {
+  if (!libraryReady) return;
+  try {
+    localStorage.setItem(browsingKey, JSON.stringify({view, filter, sortOrder, activeMix,
+      browseBy, browseGroup, playlistSort, libraryPage, playlistPage, scroll: window.scrollY}));
+  } catch { /* Browsing still works when storage is unavailable. */ }
+}
+
+function restoreBrowsing() {
+  if (launch.has('imports') || launch.has('discover')) return 0;
+  try {
+    const saved = JSON.parse(localStorage.getItem(browsingKey));
+    if (!saved || typeof saved !== 'object') return 0;
+    const validView = ['library', 'liked', 'playlists', 'discover', 'finds', 'imports', 'recap'].includes(saved.view)
+      || playlists.some(playlist => playlist.id === saved.view);
+    if (!validView) return 0;
+    view = saved.view;
+    filter = typeof saved.filter === 'string' ? saved.filter.slice(0, 300) : '';
+    if (['default', 'recent', 'plays', 'title', 'artist'].includes(saved.sortOrder)) sortOrder = saved.sortOrder;
+    if (mixes.some(mix => mix[0] === saved.activeMix)) activeMix = saved.activeMix;
+    if (['songs', 'artist', 'album', 'genre'].includes(saved.browseBy)) browseBy = saved.browseBy;
+    browseGroup = typeof saved.browseGroup === 'string' ? saved.browseGroup.slice(0, 650) : '';
+    if (['default', 'name', 'size'].includes(saved.playlistSort)) playlistSort = saved.playlistSort;
+    for (const [page, restored, size, maximum] of [[libraryPage, saved.libraryPage, 150, tracks.length], [playlistPage, saved.playlistPage, 60, playlists.length]]) {
+      if (typeof restored?.key === 'string' && Number.isInteger(restored.limit)) {
+        page.key = restored.key.slice(0, 2000);
+        page.limit = Math.max(size, Math.min(restored.limit, maximum));
+      }
+    }
+    return Number.isFinite(saved.scroll) ? Math.max(0, Math.min(saved.scroll, 10000000)) : 0;
+  } catch { return 0; }
 }
 
 function form(label, placeholder, submit, action, value = '') {
@@ -237,7 +280,11 @@ function initializeLibrary() {
     initializing = refresh().then(async () => {
       if (native) await native.command('state');
       else { restorePlayback(); restoreSleep(); resumeAfterReload(); }
+      const top = restoreBrowsing();
+      render();
+      window.scrollTo({top, behavior: 'instant'});
       libraryReady = true;
+      saveBrowsing();
       $('status').textContent = '● On this device';
     }).catch(error => {
       $('status').textContent = 'Waiting for Muso · reconnecting automatically';
@@ -256,6 +303,7 @@ function navigate(next) {
   sortOrder = 'default';
   render();
   window.scrollTo({top: 0, behavior: 'instant'});
+  saveBrowsing();
   if (view === 'imports') poll().catch(error => toast(error.message));
 }
 
@@ -383,27 +431,68 @@ function render() {
     replacement?.focus({preventScroll: true});
     if (selection && replacement?.setSelectionRange) replacement.setSelectionRange(...selection);
   }
+  saveBrowsing();
 }
 
 function renderPlaylists() {
   $('summary').textContent = `${playlists.length} ${playlists.length === 1 ? 'playlist' : 'playlists'} · Your music, in your order.`;
   const actions = node('div', undefined, 'actions');
   actions.append(button('New playlist', newPlaylist, 'primary'), button('Liked songs', () => navigate('liked')));
-  const grid = node('div', undefined, 'playlist-grid');
-  for (const playlist of playlists) {
-    const songs = playlist.tracks.map(trackById).filter(Boolean);
-    const card = button('', () => navigate(playlist.id), 'playlist-card', playlist.name);
-    const cover = node('span', '', 'cover');
-    coverArt(cover, {id: playlist.id});
-    card.append(cover, node('strong', playlist.name), node('small', `${songs.length} songs · ${totalTime(songs.reduce((sum, t) => sum + (t.duration || 0), 0))}`));
-    grid.append(card);
+  const input = node('input');
+  input.type = 'search'; input.value = filter; input.placeholder = 'Search your playlists';
+  input.setAttribute('aria-label', 'Filter playlists'); input.setAttribute('enterkeyhint', 'search');
+  const search = node('div', undefined, 'search-field');
+  const clear = iconButton('close', () => { filter = input.value = ''; renderCards(); input.focus(); }, 'Clear playlist search');
+  search.append(icon('search'), input, clear);
+  $('search-dock').hidden = false; $('search-dock').append(search);
+  const sort = node('select'); sort.setAttribute('aria-label', 'Sort playlists');
+  for (const [value, label] of [['default', 'Created order'], ['name', 'Playlist name'], ['size', 'Most songs']]) {
+    const option = node('option', label); option.value = value; sort.append(option);
   }
-  $('body').append(actions, grid);
+  sort.value = playlistSort;
+  sort.onchange = () => { playlistSort = sort.value; renderCards(); };
+  actions.append(sort);
+  const grid = node('div', undefined, 'playlist-grid');
+  const count = node('p', '', 'muted results-count'); count.setAttribute('role', 'status');
+  const pages = node('div', undefined, 'library-pages');
+  function renderCards() {
+    clear.hidden = !filter;
+    document.body.classList.toggle('is-filtering', !!filter.trim());
+    const key = JSON.stringify([filter, playlistSort]);
+    if (playlistPage.key !== key) playlistPage = {key, limit: 60};
+    const matching = matchingPlaylists(filter);
+    if (playlistSort === 'name') matching.sort((a, b) => trackOrder.compare(a.name, b.name));
+    if (playlistSort === 'size') matching.sort((a, b) => b.tracks.length - a.tracks.length || trackOrder.compare(a.name, b.name));
+    count.textContent = `${matching.length} ${matching.length === 1 ? 'playlist' : 'playlists'}`;
+    grid.replaceChildren(); pages.replaceChildren();
+    for (const playlist of matching.slice(0, playlistPage.limit)) {
+      const songs = playlist.tracks.map(trackById).filter(Boolean);
+      const card = button('', () => navigate(playlist.id), 'playlist-card', playlist.name);
+      const cover = node('span', '', 'cover'); coverArt(cover, {id: playlist.id});
+      card.append(cover, node('strong', playlist.name), node('small', `${songs.length} ${songs.length === 1 ? 'song' : 'songs'} · ${totalTime(songs.reduce((sum, t) => sum + (t.duration || 0), 0))}`));
+      grid.append(card);
+    }
+    if (matching.length > 60) pages.append(node('small', `Showing ${Math.min(playlistPage.limit, matching.length)} of ${matching.length} playlists`));
+    if (matching.length > playlistPage.limit) pages.append(button('Show more playlists', () => {
+      playlistPage.limit += 60; renderCards();
+    }));
+    if (!matching.length && playlists.length) grid.append(node('p', 'No matching playlists. Try another name.', 'empty'));
+    saveBrowsing();
+  }
+  input.oninput = () => { filter = input.value; renderCards(); };
+  input.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); input.blur(); } };
+  $('body').append(actions, count, grid, pages);
+  renderCards();
   if (!playlists.length) {
     const empty = node('div', undefined, 'empty');
     empty.append(node('strong', 'A place for every mood'), node('p', 'Create a playlist, then add songs from their options menu or select a few together.'));
     $('body').append(empty);
   }
+}
+
+function matchingPlaylists(query) {
+  const words = normaliseSearch(query).trim().split(/\s+/);
+  return playlists.filter(playlist => words.every(word => normaliseSearch(playlist.name).includes(word)));
 }
 
 function renderView() {
@@ -635,6 +724,7 @@ function renderView() {
     libraryPage.limit += 150;
     appendRows(from, Math.min(libraryPage.limit, shown.length));
     updatePages();
+    saveBrowsing();
     if (more.hidden && document.activeElement === more) list.children[from]?.querySelector('button')?.focus({preventScroll: true});
   });
   pages.append(pageCount, more);
@@ -704,6 +794,7 @@ function renderView() {
     list.replaceChildren();
     appendRows(0, Math.min(libraryPage.limit, shown.length));
     updatePages();
+    saveBrowsing();
     if (!shown.length) {
       const empty = node('div', undefined, 'empty');
       empty.append(node('strong', filter || activeMix || groupFilter ? 'No matching songs' : 'No songs yet'));
@@ -860,25 +951,47 @@ function choosePlaylist(trackOrIds) {
   const ids = [...new Set(Array.isArray(trackOrIds) ? trackOrIds : [trackOrIds.id])].filter(trackById);
   if (!ids.length) return toast('Select at least one saved song');
   const options = node('div', undefined, 'stack');
-  for (const playlist of playlists) {
-    const included = ids.every(id => playlist.tracks.includes(id));
-    const choice = button(playlist.name + (included ? ' ✓' : ''), async () => {
-      await api('playlists/' + playlist.id, 'PATCH', {
-        tracks: [...new Set([...playlist.tracks, ...ids])], expected_tracks: playlist.tracks
-      });
-      dialog.close();
-      await refresh();
-      toast('Added to ' + playlist.name);
-    });
-    choice.disabled = included;
-    options.append(choice);
+  const search = node('input'); search.type = 'search'; search.placeholder = 'Find a playlist';
+  search.setAttribute('aria-label', 'Find a playlist');
+  const choices = node('div', undefined, 'stack playlist-choices');
+  const count = node('small', '', 'muted'); count.setAttribute('role', 'status');
+  let limit = 60;
+  const includedPlaylists = new Set(playlists.filter(playlist => {
+    const existing = new Set(playlist.tracks); return ids.every(id => existing.has(id));
+  }).map(playlist => playlist.id));
+  function renderChoices() {
+    const matching = matchingPlaylists(search.value).sort((a, b) => trackOrder.compare(a.name, b.name));
+    choices.replaceChildren();
+    count.textContent = `${matching.length} ${matching.length === 1 ? 'playlist' : 'playlists'} · ${ids.length} ${ids.length === 1 ? 'song' : 'songs'} selected`;
+    for (const playlist of matching.slice(0, limit)) {
+      const included = includedPlaylists.has(playlist.id);
+      const label = playlist.name + (included ? ' ✓' : '');
+      const choice = button('', async () => {
+        choice.disabled = true;
+        try {
+          await api('playlists/' + playlist.id, 'PATCH', {
+            tracks: [...new Set([...playlist.tracks, ...ids])], expected_tracks: playlist.tracks
+          });
+          dialog.close(); await refresh(); toast('Added to ' + playlist.name);
+        } finally { choice.disabled = included; }
+      }, 'playlist-choice', label);
+      choice.append(node('strong', playlist.name), node('small', included ? 'Already added' : `${playlist.tracks.length} songs`));
+      choice.disabled = included; choices.append(choice);
+    }
+    if (matching.length > limit) choices.append(button('Show more playlists', () => {
+      limit += 60; const top = dialog.scrollTop; renderChoices(); dialog.scrollTop = top;
+    }));
+    if (!matching.length) choices.append(node('p', playlists.length ? 'No matching playlists. Create one below or try another name.' : 'Create your first playlist below.', 'muted'));
   }
-  options.append(form('New playlist name', 'New playlist name', 'Create & add', async name => {
+  search.oninput = () => { limit = 60; renderChoices(); };
+  search.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); search.blur(); } };
+  options.append(search, count, choices, form('New playlist name', 'New playlist name', 'Create & add', async name => {
     await api('playlists', 'POST', {name, tracks: ids});
     dialog.close();
     await refresh();
     toast('Added to ' + name);
   }));
+  renderChoices();
   modal('Add to playlist', options);
 }
 
@@ -943,19 +1056,35 @@ function orderedTracks(container, ids, onChange, play, beforeChange = () => {}, 
 function managePlaylist(playlist) {
   const draft = [...playlist.tracks];
   const rows = node('div');
-  const renderDraft = () => orderedTracks(rows, draft, renderDraft);
-  renderDraft();
+  const status = node('p', '', 'muted edit-status'); status.setAttribute('role', 'status');
+  let busy = false;
   const save = form('Playlist name', 'Playlist name', 'Save playlist', async name => {
-    await api('playlists/' + playlist.id, 'PATCH', {name, tracks: draft, expected_tracks: playlist.tracks});
-    dialog.close();
-    sortOrder = 'default';
-    await refresh();
+    busy = true; updateStatus();
+    try {
+      await api('playlists/' + playlist.id, 'PATCH', {name, tracks: draft, expected_tracks: playlist.tracks});
+      dismissGuard = null; dialog.close(); sortOrder = 'default'; await refresh();
+    } finally { busy = false; updateStatus(); }
   }, playlist.name);
+  const name = save.querySelector('input'); name.maxLength = 80;
+  const dirty = () => name.value.trim() !== playlist.name || JSON.stringify(draft) !== JSON.stringify(playlist.tracks);
+  const reset = button('Undo edits', () => {
+    name.value = playlist.name; draft.splice(0, draft.length, ...playlist.tracks); renderDraft();
+  });
+  function updateStatus() {
+    const changed = dirty();
+    status.textContent = `${draft.length} ${draft.length === 1 ? 'song' : 'songs'} · ${busy ? 'Saving…' : changed ? 'Unsaved changes' : 'All changes saved'}`;
+    reset.disabled = busy || !changed;
+    name.disabled = busy;
+    rows.inert = busy;
+    actions.inert = busy;
+  }
+  const renderDraft = () => { orderedTracks(rows, draft, renderDraft); updateStatus(); };
+  name.oninput = updateStatus;
   const actions = node('div', undefined, 'actions');
   actions.append(button('Duplicate playlist', async () => {
     const suffix = ' (copy)';
     const result = await api('playlists', 'POST', {
-      name: playlist.name.slice(0, 80 - suffix.length) + suffix, tracks: draft
+      name: (name.value.trim() || playlist.name).slice(0, 80 - suffix.length) + suffix, tracks: draft
     });
     dialog.close();
     view = result.id;
@@ -969,7 +1098,14 @@ function managePlaylist(playlist) {
     view = 'library';
     await refresh();
   }));
-  modal('Edit playlist', save, node('p', 'Drag on desktop or use the arrows to reorder. Save to keep your changes.', 'muted'), rows, actions);
+  renderDraft();
+  const controls = node('div', undefined, 'playlist-editor-controls'); controls.append(save, status, reset);
+  if (modal('Edit playlist', controls, node('p', 'Drag on desktop or use the arrows to reorder. Save to keep your changes.', 'muted'), rows, actions)) {
+    dismissGuard = () => {
+      if (busy) { toast('Saving your playlist…'); return false; }
+      return !dirty() || confirm('Discard your unsaved playlist changes?');
+    };
+  }
 }
 
 async function importLink(url, job) {
@@ -1696,7 +1832,9 @@ function queueDialog() {
   modal('Play queue', content);
 }
 
-$('close').onclick = () => dialog.close();
+$('close').onclick = closeSheet;
+dialog.addEventListener('cancel', event => { event.preventDefault(); closeSheet(); });
+dialog.addEventListener('close', () => { dismissGuard = null; });
 $('add').onclick = addMusic;
 function newPlaylist() { modal('New playlist', form('Playlist name', 'Playlist name', 'Create', async name => {
   const result = await api('playlists','POST',{name});
@@ -1978,7 +2116,7 @@ if (native) {
   $('install').hidden = true;
   let lastPresentation = '', lastNativeIds, lastNativeIndex, lastNativeTracks;
   native.handleBack = () => {
-    if (dialog.open) { dialog.close(); return true; }
+    if (dialog.open) { closeSheet(); return true; }
     if (selecting) { selecting = false; selected.clear(); }
     else if (filter) filter = '';
     else if (view === 'library' && browseGroup) browseGroup = '';
@@ -2034,11 +2172,13 @@ if (launch.has('imports')) view = 'imports';
 else if (launch.has('discover')) view = 'discover';
 initializeLibrary().then(poll).catch(error => toast(error.message));
 document.addEventListener('visibilitychange', () => {
+  saveBrowsing();
   if (document.visibilityState !== 'visible') return;
   checkSleep();
   initializeLibrary().then(poll).catch(() => {});
 });
 window.addEventListener('pagehide', () => {
+  saveBrowsing();
   if (current || queue.length) savePlayback();
   try {
     if (current && !audio.paused && !audio.ended) {
@@ -2048,6 +2188,9 @@ window.addEventListener('pagehide', () => {
     }
   } catch { /* The saved queue remains available when session storage is disabled. */ }
 });
+window.addEventListener('scroll', () => {
+  clearTimeout(browsingTimer); browsingTimer = setTimeout(saveBrowsing, 200);
+}, {passive: true});
 setInterval(() => {
   if (document.visibilityState === 'visible') {
     checkSleep();

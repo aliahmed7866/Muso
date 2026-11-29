@@ -123,6 +123,10 @@ header .primary { margin-left: 7px; }
 .playlist-card .cover { width: 100%; height: auto; aspect-ratio: 1.2; border-radius: 16px; margin-bottom: 4px; }
 .playlist-card strong { overflow-wrap: anywhere; }
 .playlist-card small { font-weight: 400; }
+.playlist-choice { display: grid; justify-content: stretch; text-align: left; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.playlist-choice small { color: var(--muted); font-weight: 400; }
+.playlist-editor-controls { padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.edit-status { margin-block: 10px; }
 footer { position: fixed; z-index: 3; bottom: 0; left: 0; right: 0; background: #1b1f24; border-top: 1px solid #3a4149; padding: 13px 24px max(13px,env(safe-area-inset-bottom)); display: grid; grid-template-columns: minmax(120px,1fr) minmax(250px,1.6fr) minmax(110px,1fr); align-items: center; gap: 20px; }
 .now { border-radius: 12px; }
 .now strong { font-size: 13px; }
