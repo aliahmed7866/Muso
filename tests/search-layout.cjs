@@ -131,6 +131,43 @@ const path = require('node:path');
     assert.ok(seededPlay.y+seededPlay.height<568,'Long seed titles must not hide Play mix');
     await capture('instant-mix-long-seed-320');
     await button('Close').click();
+    await page.setViewportSize({width:390,height:844});
+    await button('Library').click();
+    const search=page.getByRole('searchbox',{name:'Filter songs'});
+    const currentBefore=await page.evaluate(()=>current);
+    assert.ok(currentBefore,'The mini-player has a track');
+    for(const [width,height] of [[320,220],[390,280],[412,410]]) {
+      await page.setViewportSize({width,height});
+      await search.fill('Focus song');
+      await page.waitForSelector('body.keyboard-search');
+      const targets=await page.locator('.track').evaluateAll(rows=>rows.slice(0,2).map(row=>{
+        const rect=row.getBoundingClientRect(), song=row.querySelector('.song');
+        const tap=song.getBoundingClientRect();
+        return rect.top>=document.querySelector('#search-dock').getBoundingClientRect().bottom
+          && rect.bottom<=visualViewport.height && song.contains(document.elementFromPoint(tap.x+tap.width/2,tap.y+tap.height/2));
+      }));
+      assert.deepEqual(targets,[true,true], 'Two whole songs must be tappable at '+width+'x'+height);
+      await capture('keyboard-results-'+width);
+    }
+    await page.setViewportSize({width:320,height:220});
+    await search.fill('Fgg');
+    assert.equal(await page.getByText('No matching songs',{exact:true}).isVisible(),true);
+    const online=button('Search online');
+    assert.equal(await online.evaluate(el=>{
+      const r=el.getBoundingClientRect();
+      return r.top>=0 && r.bottom<=visualViewport.height && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+    }),true,'The empty-state action is reachable above the keyboard');
+    await capture('keyboard-empty');
+    await button('Finish search').click();
+    assert.equal(await search.inputValue(),'Fgg');
+    assert.equal(await page.locator('footer').isVisible(),true);
+    assert.equal(await page.evaluate(()=>current),currentBefore);
+    await search.fill('Focus song');
+    const second=page.locator('.track').nth(1);
+    const targetId=await second.getAttribute('data-track-id');
+    await second.locator('.song').click();
+    await page.waitForFunction(id=>current===id,targetId);
+    assert.equal(await page.locator('body.keyboard-search').count(),0);
     assert.deepEqual(errors,[]);
     console.log('PASS: high and sticky search; immediate song access; online-search handoff; focus preservation; compact transport and long titles');
   } finally {if(browser)await browser.close();server.kill();}

@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
     private var controller: MediaController? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var destroyed = false
+    private var keyboardVisible = false
     private var pageReady = false
     private var sharedText: String? = null
     private val transferWake = object : Runnable {
@@ -73,6 +74,11 @@ class MainActivity : ComponentActivity() {
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            val visible = insets.isVisible(WindowInsetsCompat.Type.ime())
+            if (visible != keyboardVisible) {
+                keyboardVisible = visible
+                publishKeyboardState()
+            }
             insets
         }
         val loading = TextView(this).apply {
@@ -118,6 +124,7 @@ class MainActivity : ComponentActivity() {
             }
             override fun onPageFinished(view: WebView, url: String) {
                 pageReady = url == "$ORIGIN/"
+                publishKeyboardState()
                 deliverShare()
             }
         }
@@ -253,6 +260,12 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); readShare(intent); deliverShare() }
     private fun readShare(intent: Intent) {
         if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.take(4000)
+    }
+    private fun publishKeyboardState() {
+        if (pageReady && !destroyed) web.evaluateJavascript(
+            "if (window.MusoAndroid) { MusoAndroid.keyboardVisible = $keyboardVisible; window.dispatchEvent(new Event('muso-keyboard')); }",
+            null
+        )
     }
     private fun deliverShare() {
         val text = sharedText ?: return

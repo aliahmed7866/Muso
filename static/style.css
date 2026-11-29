@@ -466,3 +466,33 @@ body.is-filtering .hero, body.is-filtering .mix-shelf, body.is-filtering .mix-he
   .now-details h3 { font-size: 20px; }
   .dialog-head { margin-bottom: 10px; }
 }
+
+.search-done { display: none; }
+body.keyboard-search { display: block; }
+.keyboard-search :is(aside, main>header, .hero, footer, .browse-modes, .collection-tools,
+  .mix-heading, .mix-shelf, .selection-bar, .playlist-tools) { display: none; }
+body.keyboard-search main { padding: 0 12px 12px; }
+.keyboard-search #search-dock {
+  display: flex; align-items: center; gap: 6px; padding: 4px 0; margin: 0;
+}
+.keyboard-search #search-dock :is(.search-field, .discovery-search) { flex: 1; min-width: 0; }
+.keyboard-search #search-dock input { width: 100%; min-height: 44px; }
+.keyboard-search .discovery-search { display: grid; grid-template-columns: minmax(0,1fr) auto; }
+.keyboard-search .search-done { display: inline-flex; padding-inline: 10px; }
+.keyboard-search #body { margin-top: 0; }
+.keyboard-search .results-count { margin: 4px 0; }
+.keyboard-search .track { padding: 2px 0; }
+.keyboard-search .track .song { min-height: 46px; }
+.keyboard-search .track .cover { width: 38px; height: 38px; flex-basis: 38px; }
+.keyboard-search .empty { margin: 4px 0; padding: 10px; }
+.keyboard-search .empty p { margin: 4px 0; }
+.keyboard-search .playlist-grid { margin-top: 6px; grid-template-columns: 1fr; }
+.keyboard-search .playlist-card { grid-template-columns: 44px minmax(0,1fr); gap: 2px 10px; }
+.keyboard-search .playlist-card .cover { grid-row: span 2; width: 44px; height: 44px; margin: 0; }
+.keyboard-search .discovery-results:not(:empty) ~ .card { display: none; }
+.keyboard-search .discovery-results .stack { gap: 4px; }
+.keyboard-search .discovery-results .card { padding: 6px 8px; }
+.keyboard-search .discovery-results .card strong {
+  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.keyboard-search .discovery-results .card p, .keyboard-search .discovery-results .actions { margin: 2px 0; }

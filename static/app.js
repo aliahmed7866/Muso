@@ -414,6 +414,48 @@ function recapPlays(plays) {
   return count;
 }
 
+const searchDock = $('search-dock');
+
+function updateSearchLayout() {
+  const active = document.activeElement;
+  const height = window.visualViewport?.height ?? window.innerHeight;
+  const keyboardSpace = native ? native.keyboardVisible :
+    height <= 500 || window.innerHeight - height > 120;
+  const compact = active?.tagName === 'INPUT' && searchDock.contains(active)
+    && (window.innerWidth <= 720 || (height < 500 && window.innerWidth <= 1100)) && keyboardSpace;
+  const wasCompact = document.body.classList.contains('keyboard-search');
+  document.body.classList.toggle('keyboard-search', Boolean(compact));
+  if (compact && !wasCompact) window.scrollTo({top: 0, behavior: 'instant'});
+}
+
+function finishSearch() {
+  searchDock.querySelector('input')?.blur();
+  updateSearchLayout();
+}
+
+searchDock.addEventListener('focusin', updateSearchLayout);
+searchDock.addEventListener('focusout', () => queueMicrotask(updateSearchLayout));
+searchDock.addEventListener('input', () => {
+  if (document.body.classList.contains('keyboard-search')) window.scrollTo({top: 0, behavior: 'instant'});
+});
+searchDock.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && document.body.classList.contains('keyboard-search')) {
+    event.preventDefault();
+    finishSearch();
+  }
+});
+// Keep the row under the finger until its click fires. Blurring the search on
+// mousedown would restore the header and move the target before mouseup.
+document.addEventListener('mousedown', event => {
+  if (document.body.classList.contains('keyboard-search') && event.target.closest('button, a')) event.preventDefault();
+});
+$('body').addEventListener('click', event => {
+  if (document.body.classList.contains('keyboard-search') && event.target.closest('button, a')) finishSearch();
+});
+window.addEventListener('resize', updateSearchLayout);
+window.visualViewport?.addEventListener('resize', updateSearchLayout);
+window.addEventListener('muso-keyboard', updateSearchLayout);
+
 function render() {
   // Polling and likes can refresh the list while someone is typing. Keep their
   // focus and caret, as well as the active filter and selection.
@@ -424,6 +466,7 @@ function render() {
   const selection = inBody && active.tagName === 'INPUT' && ['search', 'text'].includes(active.type)
     ? [active.selectionStart, active.selectionEnd] : null;
   renderView();
+  if (!searchDock.hidden) searchDock.append(button('Done', finishSearch, 'search-done', 'Finish search'));
   const shelf = document.querySelector('.mix-shelf');
   if (shelf) shelf.scrollLeft = shelfOffset;
   if (inBody && label) {
@@ -431,12 +474,13 @@ function render() {
     replacement?.focus({preventScroll: true});
     if (selection && replacement?.setSelectionRange) replacement.setSelectionRange(...selection);
   }
+  updateSearchLayout();
   saveBrowsing();
 }
 
 function renderPlaylists() {
   $('summary').textContent = `${playlists.length} ${playlists.length === 1 ? 'playlist' : 'playlists'} · Your music, in your order.`;
-  const actions = node('div', undefined, 'actions');
+  const actions = node('div', undefined, 'actions playlist-tools');
   actions.append(button('New playlist', newPlaylist, 'primary'), button('Liked songs', () => navigate('liked')));
   const input = node('input');
   input.type = 'search'; input.value = filter; input.placeholder = 'Search your playlists';
@@ -480,7 +524,7 @@ function renderPlaylists() {
     saveBrowsing();
   }
   input.oninput = () => { filter = input.value; renderCards(); };
-  input.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); input.blur(); } };
+  input.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); input.blur(); } };
   $('body').append(actions, count, grid, pages);
   renderCards();
   if (!playlists.length) {
@@ -528,7 +572,7 @@ function renderView() {
   }
   if (view === 'discover') {
     $('summary').textContent = 'Search YouTube for a song or artist.';
-    const results = node('div');
+    const results = node('div', undefined, 'discovery-results');
     const localMix = node('div', undefined, 'card local-mix-card');
     localMix.append(node('strong', 'A fresh mix. Already on your phone.'),
       node('p', 'Mix saved songs using your likes, artists and listening history. Works offline.'),
@@ -803,7 +847,7 @@ function renderView() {
     if (!shown.length) {
       const empty = node('div', undefined, 'empty');
       empty.append(node('strong', filter || activeMix || groupFilter ? 'No matching songs' : 'No songs yet'));
-      if (filter || activeMix || groupFilter) empty.append(node('p', 'Try another mix or change your filters.'));
+      if (filter || activeMix || groupFilter) empty.append(node('p', filter.trim() ? 'Try another song or artist.' : 'Try another mix or change your filters.'));
       else if (view === 'liked') empty.append(node('p', 'Tap the heart beside any song to keep your favourites here.'), button('Browse your library', () => navigate('library')));
       else if (playlist) empty.append(node('p', 'Add saved songs from their options menu or select several in your library.'), button('Browse your library', () => navigate('library')));
       else if (view === 'finds') empty.append(node('p', 'Songs saved by Daily Discovery will appear here.'), button('Back to Discover', () => navigate('discover')));
@@ -824,7 +868,7 @@ function renderView() {
   }
   input.oninput = () => { filter = input.value; renderList(); };
   input.onkeydown = event => {
-    if (event.key === 'Enter') { event.preventDefault(); input.blur(); }
+    if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); input.blur(); }
   };
   sort.onchange = () => { sortOrder = sort.value; renderList(); };
   toolbar.append(sort);
