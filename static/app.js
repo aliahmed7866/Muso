@@ -24,6 +24,7 @@ const recapMonth = new Date();
 recapMonth.setDate(1);
 const playbackKey = 'muso.playback.v1';
 const sleepKey = 'muso.sleep.v1';
+const mixKey = 'muso.mix.v1';
 const browsingKey = 'muso.browsing.v1';
 let playlistSort = 'default', browsingTimer, dismissGuard = null;
 let playlistPage = {key: '', limit: 60};
@@ -580,7 +581,8 @@ function renderView() {
     const localMix = node('div', undefined, 'card local-mix-card');
     localMix.append(node('strong', 'A fresh mix. Already on your phone.'),
       node('p', 'Mix saved songs using your likes, artists and listening history. Works offline.'),
-      button('Create instant mix', () => instantMix(), 'primary'));
+      node('div', undefined, 'actions'));
+    localMix.lastChild.append(button('Play my mix', playPersonalMix, 'primary'), button('Create instant mix', () => instantMix()));
     if (tracks.length) $('body').append(localMix);
     const search = form('Song and artist', 'Search for a song or artist', 'Search', query => searchInto(query, results));
     const controls = node('div', undefined, 'card');
@@ -1048,6 +1050,30 @@ function choosePlaylist(trackOrIds) {
   modal('Add to playlist', options);
 }
 
+function mixPreferences() {
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(mixKey)); } catch {}
+  return {
+    mode: ['balanced', 'favourites', 'unheard'].includes(saved?.mode) ? saved.mode : 'balanced',
+    limit: [15, 30, 60].includes(saved?.limit) ? saved.limit : 30
+  };
+}
+
+function playMix(mix) {
+  const available = mix.map(track => trackById(track.id)).filter(Boolean);
+  if (!available.length) return toast('Import some music to create a mix');
+  dialog.close();
+  shuffle = false;
+  if (repeat === 2) repeat = 0;
+  updatePlaybackModes();
+  start(available, 0);
+}
+
+async function playPersonalMix() {
+  await refresh();
+  playMix(MusoMix.create(tracks, mixPreferences()));
+}
+
 async function instantMix(seedId = '') {
   // Read recent native listens before making the mix. This is a local API in the APK.
   await refresh();
@@ -1055,6 +1081,7 @@ async function instantMix(seedId = '') {
   const seed = trackById(seedId);
   if (seedId && !seed) return toast('That song is no longer in your library');
   let mix = [];
+  const saved = mixPreferences();
   const content = node('div', undefined, 'stack instant-mix');
   const seedTitle = seed?.title.length > 60 ? seed.title.slice(0, 57) + '…' : seed?.title;
   const intro = node('p', seed ? `Starting with ${seedTitle}. Uses artist and genre matches, with room for favourites and forgotten songs.`
@@ -1064,21 +1091,19 @@ async function instantMix(seedId = '') {
   for (const [value, text] of [['balanced', 'Balanced'], ['favourites', 'More favourites'], ['unheard', 'More first listens']]) {
     const option = node('option', text); option.value = value; mode.append(option);
   }
+  mode.value = saved.mode;
   const length = node('select'); length.setAttribute('aria-label', 'Mix length');
   for (const count of [15, 30, 60]) { const option = node('option', count + ' songs'); option.value = count; length.append(option); }
-  length.value = '30'; settings.append(mode, length);
+  length.value = String(saved.limit); settings.append(mode, length);
   const summary = node('p', '', 'muted'); summary.setAttribute('role', 'status');
   const preview = node('ol', undefined, 'mix-preview');
   const actions = node('div', undefined, 'actions');
-  actions.append(button('Play mix', () => {
-    const available = mix.map(track => trackById(track.id)).filter(Boolean);
-    if (!available.length) return toast('These songs are no longer in your library');
-    dialog.close(); shuffle = false; if (repeat === 2) repeat = 0;
-    updatePlaybackModes(); start(available, 0);
-  }, 'primary'), button('Queue mix', () => { addToQueue(mix.map(track => track.id)); dialog.close(); }),
+  actions.append(button('Play mix', () => playMix(mix), 'primary'), button('Queue mix', () => { addToQueue(mix.map(track => track.id)); dialog.close(); }),
   button('Save to playlist', () => choosePlaylist(mix.map(track => track.id))), button('Reshuffle mix', generate));
   function generate() {
-    mix = MusoMix.create(tracks, {seedId, mode: mode.value, limit: Number(length.value)});
+    const preferences = {mode: mode.value, limit: Number(length.value)};
+    try { localStorage.setItem(mixKey, JSON.stringify(preferences)); } catch {}
+    mix = MusoMix.create(tracks, {seedId, ...preferences});
     summary.textContent = `${mix.length} ${mix.length === 1 ? 'song' : 'songs'} · ${totalTime(mix.reduce((sum, track) => sum + (track.duration || 0), 0))} · On this device`;
     preview.replaceChildren(...mix.map(track => {
       const item = node('li'); item.append(node('strong', track.title), node('small', track.artist)); return item;
@@ -1880,8 +1905,25 @@ function updateNowPlaying() {
   $('np-up-next').replaceChildren(icon('playlist'), caption);
 }
 
+function continuousPlayControls() {
+  const card = node('div', undefined, 'card continuous-play');
+  const enabled = Boolean(native.state.autoContinue);
+  const toggle = button(enabled ? 'Turn off continuous play' : 'Keep music going', async () => {
+    await native.command('autoContinue', {enabled: !enabled});
+    queueDialog();
+  }, enabled ? 'on' : '', 'Keep music going');
+  toggle.setAttribute('aria-pressed', enabled);
+  const detail = !enabled ? 'Automatically queue more saved music as you listen. Works with the screen off.'
+    : repeat ? 'Ready when repeat is off. Uses only saved songs.'
+    : sleepAfterSong ? 'Waiting until your sleep timer is finished.'
+    : 'On · Adds saved songs as the queue runs low. Your sleep timer still applies.';
+  card.append(toggle, node('p', detail, 'muted'));
+  return card;
+}
+
 function queueDialog() {
   const content = node('div', undefined, 'stack');
+  if (native) content.append(continuousPlayControls());
   const snapshot = () => { queueUndo = {before: [...queue], current}; };
   const changed = () => {
     queueUndo.after = JSON.stringify(queue);
@@ -1906,7 +1948,7 @@ function queueDialog() {
       }
     ));
   }
-  if (!queue.length) content.append(node('p','The queue is empty.'));
+  if (!queue.length) content.append(node('p','The queue is empty.'), button('Play my mix', playPersonalMix, 'primary'));
   const ids = [...new Set([current, ...queue])].filter(trackById);
   if (ids.length) content.append(button('Save as playlist', () => choosePlaylist(ids)));
   if (queue.length) {
@@ -1917,7 +1959,8 @@ function queueDialog() {
       queue.splice(index, 1);
       playTrack(id);
     }, snapshot, queuePage);
-    content.append(rows, button('Clear queue', () => {
+    content.append(rows, button('Clear queue', async () => {
+      if (native?.state.autoContinue) await native.command('autoContinue', {enabled: false});
       snapshot();
       queue = [];
       changed();
@@ -2075,7 +2118,7 @@ function soundDialog() {
 $('sound').onclick = soundDialog;
 
 function setSleep(until = 0, afterSong = false) {
-  if (native) { native.command('sleep', {until, afterSong}).catch(error => toast(error.message)); return; }
+  if (native) return native.command('sleep', {until, afterSong});
   cancelTransition();
   sleepUntil = until;
   sleepAfterSong = afterSong;
@@ -2121,22 +2164,34 @@ $('sleep').onclick = () => {
   const options = node('div', undefined, 'actions');
   const status = sleepAfterSong ? 'Playback will stop at the end of the song, even with repeat enabled.'
     : sleepUntil ? 'Playback pauses at ' + new Date(sleepUntil).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) : 'Choose when playback should pause.';
-  for (const minutes of [15, 30, 60, 90]) options.append(button(minutes + ' min', () => {
-    setSleep(Date.now() + minutes * 60000);
+  const startTimer = async minutes => {
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 120) throw new Error('Choose a whole number from 1 to 120 minutes.');
+    await setSleep(Date.now() + minutes * 60000);
     dialog.close();
-    toast('Playback will pause in ' + minutes + ' minutes');
+    toast('Playback will pause in ' + minutes + (minutes === 1 ? ' minute' : ' minutes'));
+  };
+  for (const minutes of [15, 30, 60, 90]) options.append(button(minutes + ' min', () => startTimer(minutes)));
+  if (sleepUntil > Date.now()) options.append(button('Add 15 minutes', async () => {
+    const until = Math.min(sleepUntil + 15 * 60000, Date.now() + 120 * 60000);
+    await setSleep(until);
+    dialog.close();
+    toast('Sleep timer extended');
   }));
-  const endSong = button('After this song', () => {
-    setSleep(0, true);
+  const custom = form('Sleep minutes', 'Minutes · 1–120', 'Start timer', value => startTimer(Number(value)));
+  custom.classList.add('sleep-custom');
+  const minutes = custom.querySelector('input');
+  minutes.type = 'number'; minutes.min = '1'; minutes.max = '120'; minutes.step = '1'; minutes.inputMode = 'numeric';
+  const endSong = button('After this song', async () => {
+    await setSleep(0, true);
     dialog.close();
     toast('Playback will stop after this song');
   });
   endSong.disabled = !current;
-  options.append(endSong, button('Turn off', () => {
-    setSleep();
+  options.append(endSong, button('Turn off', async () => {
+    await setSleep();
     dialog.close();
   }));
-  modal('Sleep timer', node('p', status), options);
+  modal('Sleep timer', node('p', status), options, custom);
 };
 $('seek').oninput = event => {
   if (Number.isFinite(audio.duration)) seekPlayback(Number(event.target.value) * audio.duration / 100);
@@ -2230,6 +2285,7 @@ if (native) {
   native.onState = (state, fromCommand) => {
     const ids = state.ids || [];
     const changed = fromCommand || ids !== lastNativeIds || state.index !== lastNativeIndex || tracks !== lastNativeTracks || state.current !== current;
+    const previousPresentation = lastPresentation;
     const previousCurrent = current, previousQueue = changed && dialog.open && $('dialog-title').textContent === 'Play queue' ? JSON.stringify(queue) : '';
     current = state.current || '';
     if (changed) {
@@ -2242,13 +2298,13 @@ if (native) {
     sleepUntil = state.sleepUntil || 0;
     sleepAfterSong = Boolean(state.sleepAfterSong);
     sound.settings = {...MusoSound.defaults, ...state.sound, crossfade: 0};
-    const presentation = JSON.stringify([current, state.playing, state.canNext, repeat, shuffle, queue.length, queue[0], sound.settings.enabled, state.error, state.buffering]);
+    const presentation = JSON.stringify([current, state.playing, state.canNext, repeat, shuffle, queue.length, queue[0], sound.settings.enabled, state.error, state.buffering, state.autoContinue, sleepAfterSong]);
     updateSleep();
     if (presentation !== lastPresentation) {
       lastPresentation = presentation;
       updatePlaybackModes(); player();
     } else position();
-    if (changed && dialog.open && $('dialog-title').textContent === 'Play queue' && (current !== previousCurrent || JSON.stringify(queue) !== previousQueue)) queueDialog();
+    if (changed && dialog.open && $('dialog-title').textContent === 'Play queue' && (current !== previousCurrent || JSON.stringify(queue) !== previousQueue || previousPresentation !== presentation)) queueDialog();
   };
   const shared = () => {
     if (!native.shared) return;

@@ -6,6 +6,7 @@ import android.media.audiofx.Equalizer
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
+import android.os.SystemClock
 import android.os.Looper
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -44,6 +45,11 @@ class PlaybackService : MediaSessionService() {
     private var equalizer: Equalizer? = null
     private var sound = JSONObject()
     private var shuffled = false
+    private var autoContinue = false
+    private var continuationPending = false
+    private var continuationGeneration = 0L
+    private var nextContinuationCheck = 0L
+    private var destroyed = false
     private var sleepUntil = 0L
     private var sleepAfterSong = false
     private var errorMessage = ""
@@ -76,6 +82,7 @@ class PlaybackService : MediaSessionService() {
                     EmbeddedEngine.io.execute { runCatching { EmbeddedEngine.start(this@PlaybackService).get().callAttr("played", id) } }
                 }
             }
+            extendQueue()
             if (++ticks % 10 == 0) persist()
             handler.postDelayed(this, 500)
         }
@@ -92,8 +99,10 @@ class PlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 timelineRevision++; cachedIds = null; savedQueue = null; queueDirty = true
+                nextContinuationCheck = 0
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                nextContinuationCheck = 0
                 if (!restoring) { counted = false; playedMs = 0; lastPosition = 0; errorMessage = "" }
                 persist()
             }
@@ -210,6 +219,11 @@ class PlaybackService : MediaSessionService() {
                 errorMessage = ""; player.play()
             }
             "pause" -> player.pause()
+            "autoContinue" -> {
+                autoContinue = request.getBoolean("enabled")
+                continuationGeneration++
+                nextContinuationCheck = 0
+            }
             "repeat" -> setRepeat(request.optInt("mode"))
             "seek" -> player.seekTo((request.optDouble("seconds", 0.0).coerceAtLeast(0.0) * 1000).toLong())
             "next" -> if (player.hasNextMediaItem()) {
@@ -220,7 +234,7 @@ class PlaybackService : MediaSessionService() {
                 player.seekToPrevious()
                 if (player.mediaItemCount > 0 && player.playbackState == Player.STATE_IDLE) player.prepare()
             }
-            "clear" -> { player.stop(); player.clearMediaItems() }
+            "clear" -> { player.stop(); player.clearMediaItems(); continuationGeneration++ }
             "sound" -> { sound = request.getJSONObject("settings"); applySound() }
             "sleep" -> {
                 sleepUntil = request.optLong("until").coerceIn(0L, System.currentTimeMillis() + 120 * 60000L)
@@ -230,6 +244,50 @@ class PlaybackService : MediaSessionService() {
             else -> error("Unsupported playback operation")
         }
         persist()
+    }
+
+    private fun canExtendQueue(): Boolean =
+        autoContinue && !destroyed && !restoring && player.playWhenReady &&
+            player.playbackState != Player.STATE_IDLE && player.playerError == null &&
+            player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
+            player.repeatMode == Player.REPEAT_MODE_OFF && !sleepAfterSong &&
+            (sleepUntil == 0L || sleepUntil > System.currentTimeMillis()) &&
+            player.currentMediaItem != null && player.mediaItemCount - player.currentMediaItemIndex <= 3
+
+    private fun extendQueue() {
+        if (!canExtendQueue() || continuationPending || SystemClock.elapsedRealtime() < nextContinuationCheck) return
+        continuationPending = true
+        val generation = continuationGeneration
+        val timeline = timelineKey
+        val current = player.currentMediaItem!!.mediaId
+        val index = player.currentMediaItemIndex
+        val upcoming = JSONArray((index until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }).toString()
+        val recent = JSONArray((maxOf(0, index - 50) until index).map { player.getMediaItemAt(it).mediaId }).toString()
+        EmbeddedEngine.io.execute {
+            val additions = runCatching {
+                val backend = EmbeddedEngine.start(this@PlaybackService).get()
+                parseItems(JSONArray(backend.callAttr("continuation_items", upcoming, recent, current).toString()))
+            }.getOrDefault(emptyList())
+            handler.post {
+                continuationPending = false
+                if (destroyed || generation != continuationGeneration || timeline != timelineKey ||
+                    player.currentMediaItemIndex != index || player.currentMediaItem?.mediaId != current || !canExtendQueue()) return@post
+                nextContinuationCheck = SystemClock.elapsedRealtime() + 30000
+                if (additions.isEmpty()) return@post
+                val wasEnded = player.playbackState == Player.STATE_ENDED
+                val firstAdded = player.mediaItemCount
+                player.addMediaItems(additions)
+                if (wasEnded) {
+                    player.seekToDefaultPosition(firstAdded)
+                    player.prepare()
+                }
+                // Keep a useful back history while bounding a long background session.
+                val removeCount = player.currentMediaItemIndex - 50
+                if (removeCount > 0) player.removeMediaItems(0, removeCount)
+                nextContinuationCheck = 0
+                persist()
+            }
+        }
     }
 
     private fun requestedIndex(request: JSONObject, items: List<MediaItem>): Int {
@@ -272,7 +330,7 @@ class PlaybackService : MediaSessionService() {
             state.put("ids", cachedIds)
         }
         return state
-            .put("shuffle", shuffled).put("current", player.currentMediaItem?.mediaId ?: "")
+            .put("autoContinue", autoContinue).put("shuffle", shuffled).put("current", player.currentMediaItem?.mediaId ?: "")
             .put("position", player.currentPosition.coerceAtLeast(0) / 1000.0)
             .put("duration", if (player.duration > 0) player.duration / 1000.0 else 0)
             .put("canNext", player.hasNextMediaItem()).put("buffering", player.playbackState == Player.STATE_BUFFERING)
@@ -307,6 +365,7 @@ class PlaybackService : MediaSessionService() {
         try {
             val saved = JSONObject(prefs.getString("state", "{}") ?: "{}")
             sound = saved.optJSONObject("sound") ?: JSONObject()
+            autoContinue = saved.optBoolean("autoContinue")
             val savedItems = when {
                 queuePrefs.contains("queue") -> JSONArray(queuePrefs.getString("queue", "[]"))
                 prefs.contains("queue") -> JSONArray(prefs.getString("queue", "[]"))
@@ -345,6 +404,7 @@ class PlaybackService : MediaSessionService() {
     }
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession = session
     override fun onDestroy() {
+        destroyed = true
         try {
             persist()
             handler.removeCallbacksAndMessages(null)

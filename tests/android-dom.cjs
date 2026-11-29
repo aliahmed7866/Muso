@@ -70,6 +70,7 @@ async function until(predicate) {
             if (args.op === 'seek') state.position=args.seconds;
             if (args.op === 'sleep') {state.sleepUntil=args.until;state.sleepAfterSong=args.afterSong;}
             if (args.op === 'sound') state.sound=args.settings;
+            if (args.op === 'autoContinue') state.autoContinue=args.enabled;
             result=state;
           }
           w.MusoAndroid.resolve(id, JSON.parse(JSON.stringify(result)), null);
@@ -206,6 +207,33 @@ async function until(predicate) {
     await until(()=>!d.getElementById('dialog').open);
     const mixedLibrary=await (await fetch(url+'/api/library')).json();
     assert.equal(mixedLibrary.playlists.find(p=>p.name==='Offline mix').tracks.length,4);
+    await click('Create instant mix');
+    const style=d.querySelector('[aria-label="Mix style"]'), length=d.querySelector('[aria-label="Mix length"]');
+    style.value='favourites'; style.dispatchEvent(new w.Event('change'));
+    length.value='15'; length.dispatchEvent(new w.Event('change'));
+    await click('Close'); await click('Create instant mix');
+    assert.equal(d.querySelector('[aria-label="Mix style"]').value,'favourites');
+    assert.equal(d.querySelector('[aria-label="Mix length"]').value,'15');
+    await click('Close'); await click('Play my mix');
+    await until(()=>state.playing && state.ids.length===4);
+    d.getElementById('queue').click(); await until(()=>d.querySelector('.continuous-play'));
+    await click('Keep music going');
+    assert.equal(state.autoContinue,true);
+    assert.equal(d.querySelector('.continuous-play button').getAttribute('aria-pressed'),'true');
+    await click('Clear queue'); await until(()=>state.ids.length===1);
+    assert.equal(state.autoContinue,false,'Explicit clearing stops automatic additions');
+    await click('Close');
+    d.getElementById('sleep').click();
+    const minutes=d.querySelector('[aria-label="Sleep minutes"]');
+    minutes.value='7'; minutes.closest('form').dispatchEvent(new w.Event('submit',{cancelable:true}));
+    await until(()=>!d.getElementById('dialog').open);
+    assert.ok(Math.abs(state.sleepUntil-Date.now()-7*60000)<2000);
+    const timerBefore=state.sleepUntil;
+    d.getElementById('sleep').click(); await click('Add 15 minutes');
+    assert.equal(state.sleepUntil,timerBefore+15*60000);
+    d.getElementById('sleep').click(); await click('Turn off');
+    assert.equal(state.sleepUntil,0);
+    console.log('PASS: remembered personal mixes, continuous-play opt-in and clear, custom and extended sleep timers');
     console.log('PASS: offline mix preview, native play order, repeat reset and playlist saving');
     console.log('PASS: Next + repeat race;  Android Back, library hierarchy and playback preservation; transfer preview, explicit start, progress, reconnect, results and retry; native bridge, full library, controls, queue, background state reconciliation, no web audio, refresh preservation');
   } catch (error) {console.error(logs);throw error;}

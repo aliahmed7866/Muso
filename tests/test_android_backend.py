@@ -105,6 +105,27 @@ class AndroidBackendTests(unittest.TestCase):
         self.assertEqual(2, len(library['tracks']))
         self.assertEqual(2, len(library['playlists'][0]['tracks']))
 
+    def test_continuation_uses_saved_audio_and_preserves_explicit_queue(self):
+        saved = self.audio()
+        store = android_backend._store
+        with store.db() as db:
+            filename = db.execute('SELECT filename FROM tracks WHERE id=?', (saved['id'],)).fetchone()[0]
+            db.executemany("INSERT INTO tracks(id,title,artist,filename,source,created) VALUES (?,?,?,?,?,?)",
+                           [(name, name, 'Artist', filename, 'local', 0)
+                            for name in ['next', 'history', 'fresh-a', 'fresh-b']])
+            db.execute("INSERT INTO tracks(id,title,artist,filename,source,created) VALUES (?,?,?,?,?,?)",
+                       ('gone', 'Missing', 'Artist', 'missing.wav', 'local', 0))
+        chosen = json.loads(android_backend.continuation_items(
+            json.dumps([saved['id'], 'next']), '["history"]', saved['id']))
+        self.assertEqual({'fresh-a', 'fresh-b', 'history'}, {item['id'] for item in chosen})
+        self.assertEqual('history', chosen[-1]['id'])
+        self.assertTrue(all(Path(item['path']).is_file() for item in chosen))
+        self.assertEqual('[]', android_backend.continuation_items(
+            json.dumps([saved['id'], 'next', 'history', 'fresh-a', 'fresh-b']), '[]', saved['id']))
+        for invalid in ['{}', '[{}]', 'null']:
+            with self.assertRaises(ValueError):
+                android_backend.continuation_items(invalid, '[]', saved['id'])
+
     def test_requested_queue_lookup_is_bounded_and_preserves_occurrences(self):
         from contextlib import contextmanager
         store = android_backend._store

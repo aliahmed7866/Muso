@@ -51,18 +51,26 @@ class AndroidPlayerTest {
         assertTrue(message(), predicate())
     }
     private fun stopServiceForRecovery(controller: MediaController) {
-        // Finish pending player/notification updates before testing a new service instance.
-        // stop() retains the queue and position; clearMediaItems() would invalidate this test.
         main { controller.stop() }
         waitFor { main { controller.playbackState == androidx.media3.common.Player.STATE_IDLE } }
+        val playbackPrefs = context.getSharedPreferences("native-playback", android.content.Context.MODE_PRIVATE)
+        val queuePrefs = context.getSharedPreferences("native-queue", android.content.Context.MODE_PRIVATE)
+        val savedState = playbackPrefs.getString("state", "{}")
+        val savedQueue = queuePrefs.getString("queue", null)
+        // Media3 retains the notification for an idle non-empty timeline. Retain
+        // the persisted recovery snapshot while removing the live session cleanly.
+        main { controller.clearMediaItems() }
+        waitFor { context.getSystemService(android.app.NotificationManager::class.java).activeNotifications.isEmpty() }
+        instrumentation.waitForIdleSync()
         main { controller.release() }
+        context.stopService(android.content.Intent(context, PlaybackService::class.java))
         waitFor {
-            // Controller unbinding and notification startService calls are asynchronous.
-            context.stopService(android.content.Intent(context, PlaybackService::class.java))
             @Suppress("DEPRECATION")
             val running = context.getSystemService(android.app.ActivityManager::class.java).getRunningServices(Int.MAX_VALUE)
             running.none { it.service.className == PlaybackService::class.java.name } && main { PlaybackService.activeInstances == 0 }
         }
+        assertTrue(playbackPrefs.edit().putString("state", savedState).commit())
+        assertTrue(queuePrefs.edit().putString("queue", savedQueue).commit())
     }
     private fun findWeb(view: View): WebView? {
         if (view is WebView) return view
@@ -213,6 +221,43 @@ class AndroidPlayerTest {
             command(JSONObject().put("op", "load").put("items", items).put("current", id2))
             command(JSONObject().put("op", "pause"))
             checkKeyboardSearch(scenario)
+            assertFalse(state().getBoolean("autoContinue"))
+            command(JSONObject().put("op", "autoContinue").put("enabled", true))
+            command(JSONObject().put("op", "load").put("items", JSONArray().put(items.getJSONObject(0))).put("current", id1).put("repeat", 0))
+            scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+            waitFor { state().optString("current") == id2 && state().getBoolean("playing") }
+            assertTrue("The native service must extend a one-song queue", state().getJSONArray("ids").length() >= 2)
+            command(JSONObject().put("op", "pause"))
+            Thread.sleep(700)
+            assertFalse("Continuous play must respect pause", state().getBoolean("playing"))
+            command(JSONObject().put("op", "sleep").put("afterSong", true))
+            command(JSONObject().put("op", "seek").put("seconds", 29))
+            command(JSONObject().put("op", "play"))
+            waitFor { !state().getBoolean("playing") }
+            assertFalse(state().getBoolean("sleepAfterSong"))
+            Thread.sleep(700)
+            assertFalse("Continuous play must respect the sleep timer", state().getBoolean("playing"))
+            scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+            waitFor { webResult(scenario, "MusoAndroid.state.autoContinue === true") == "true" }
+            onWebView().withElement(findElement(Locator.ID, "queue")).perform(webClick())
+            onWebView().withElement(findElement(Locator.CSS_SELECTOR, ".continuous-play"))
+                .check(webMatches(getText(), containsString("Turn off continuous play")))
+            screenshot("continuous-play", scenario)
+            onWebView().withElement(findElement(Locator.ID, "close")).perform(webClick())
+            // A result computed before Clear must never resurrect the queue.
+            val workersReady = CountDownLatch(3)
+            val releaseWorkers = CountDownLatch(1)
+            repeat(3) { EmbeddedEngine.io.execute { workersReady.countDown(); releaseWorkers.await(10, TimeUnit.SECONDS) } }
+            assertTrue(workersReady.await(5, TimeUnit.SECONDS))
+            try {
+                command(JSONObject().put("op", "load").put("items", JSONArray().put(items.getJSONObject(1))).put("current", id2))
+                Thread.sleep(700)
+                command(JSONObject().put("op", "clear"))
+            } finally { releaseWorkers.countDown() }
+            Thread.sleep(1000)
+            assertEquals(0, state().getJSONArray("ids").length())
+            assertFalse(state().getBoolean("playing"))
+            command(JSONObject().put("op", "autoContinue").put("enabled", false))
             command(JSONObject().put("op", "load").put("items", items).put("current", id1).put("repeat", 0))
             waitFor { main { controller.isPlaying } }
             // Stop the Activity's visible lifecycle: the service must own the next track.
@@ -408,6 +453,7 @@ class AndroidPlayerTest {
             assertEquals(1, state().getInt("repeat"))
             command(JSONObject().put("op", "pause"))
             command(JSONObject().put("op", "seek").put("seconds", 7))
+            command(JSONObject().put("op", "autoContinue").put("enabled", true))
             assertEquals(2, state().getInt("index"))
             scenario.close()
             stopServiceForRecovery(controller)
@@ -423,6 +469,7 @@ class AndroidPlayerTest {
                 assertEquals(id2, resumed.getString("current"))
                 assertTrue(resumed.getDouble("position") >= 7)
                 assertFalse(resumed.getBoolean("playing"))
+                assertTrue(resumed.getBoolean("autoContinue"))
             } finally { stopServiceForRecovery(restoredController) }
             // Migrate the previous release's saved state when its current file disappeared.
             val recoveryFile = File(context.filesDir, "library/media/recovery.wav")
