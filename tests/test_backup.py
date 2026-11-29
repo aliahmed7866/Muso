@@ -8,6 +8,40 @@ from backup import export_library, import_library
 
 
 class BackupTests(unittest.TestCase):
+    def test_legacy_portable_backup_without_new_fields_remains_compatible(self):
+        from backup import preview_library
+        # A frozen old manifest, deliberately independent of today's exporter.
+        metadata = json.loads(Path(__file__).with_name('fixtures').joinpath('muso-portable-1-legacy.json').read_text())
+        with tempfile.TemporaryDirectory() as root:
+            target = Store(Path(root, 'target'))
+            existing = target.temp / 'existing.mp3'; existing.write_bytes(b'existing phone music')
+            kept_id = target.add_track(existing, dict(title='Already on phone'))
+            archive = Path(root, 'old-termux-backup.zip')
+            with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as output:
+                output.writestr('muso-backup.json', json.dumps(metadata))
+                for track in metadata['tracks']:
+                    output.writestr('media/' + track['filename'], ('old audio ' + track['id']).encode())
+            preview = preview_library(target, archive)
+            self.assertEqual((2, 1, 2, 1), (preview['tracks'], preview['playlists'], preview['events'], preview['liked']))
+            for attempt in range(2):
+                result = import_library(target, archive)
+                self.assertEqual((2 if not attempt else 0, 0 if not attempt else 2, []), (result['saved'], result['duplicates'], result['errors']))
+                with target.db() as db:
+                    self.assertEqual(3, db.execute('SELECT count(*) FROM tracks').fetchone()[0])
+                    self.assertIsNotNone(db.execute('SELECT id FROM tracks WHERE id=?', (kept_id,)).fetchone())
+                    liked = db.execute("SELECT * FROM tracks WHERE title='Legacy favourite'").fetchone()
+                    self.assertEqual((1, 8, 1600000000, 'Jazz'), (liked['liked'], liked['plays'], liked['last_played'], liked['genre']))
+                    self.assertEqual(b'old audio legacy-a', (target.media / liked['filename']).read_bytes())
+                    order = db.execute('SELECT t.title FROM playlist_tracks p JOIN tracks t ON t.id=p.track_id ORDER BY p.position').fetchall()
+                    self.assertEqual(['Legacy download', 'Legacy favourite'], [row[0] for row in order])
+                    self.assertEqual(2, db.execute('SELECT count(*) FROM listening_events').fetchone()[0])
+            reexport = Path(root, 'new-backup.zip'); export_library(target.root, reexport)
+            with zipfile.ZipFile(reexport) as archive_file:
+                self.assertEqual('muso-portable-1', json.loads(archive_file.read('muso-backup.json'))['format'])
+            restored = Store(Path(root, 'restored'))
+            self.assertEqual(3, import_library(restored, reexport)['saved'])
+            self.assertEqual(3, import_library(restored, reexport)['duplicates'])
+
     def test_roundtrip_preserves_music_likes_playlists_and_recap_without_duplicates(self):
         with tempfile.TemporaryDirectory() as root:
             source, target = Store(Path(root, 'source')), Store(Path(root, 'target'))

@@ -20,11 +20,23 @@ android {
         applicationId = if (personalBuild) "app.muso.player.personal" else "app.muso.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.7.0"
+        versionCode = 9
+        versionName = "0.8.0"
         manifestPlaceholders["musoAppLabel"] = "Muso"
-        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+    // Chaquopy packages Python native components per flavor, including its assets.
+    // Ordinary APK splits would leave those emulator components in the phone APK.
+    flavorDimensions += "device"
+    productFlavors {
+        create("phone") {
+            dimension = "device"
+            ndk { abiFilters += "arm64-v8a" }
+        }
+        create("emulator") {
+            dimension = "device"
+            ndk { abiFilters += "x86_64" }
+        }
     }
     buildFeatures { buildConfig = true }
     buildTypes.getByName("debug") {

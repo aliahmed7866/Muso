@@ -31,7 +31,7 @@ async function until(predicate) { for (let i=0;i<250;i++) { if(await predicate()
       }else result={phase:'idle'};
       w.MusoAndroid.resolve(id,JSON.parse(JSON.stringify(result)),null);
     }catch(error){w.MusoAndroid.resolve(id,null,error.message);}},0);}};
-    for(const file of ['android.js','sound.js','app.js'])w.eval(fs.readFileSync(path.join(__dirname,'../static',file),'utf8'));
+    for(const file of ['android.js','sound.js','mixes.js','app.js'])w.eval(fs.readFileSync(path.join(__dirname,'../static',file),'utf8'));
     const click=async text=>{const button=[...d.querySelectorAll('button')].find(b=>(b.getAttribute('aria-label')||b.textContent)===text);assert.ok(button,text);button.click();await wait(35);};
     const search=text=>{const field=d.querySelector('[aria-label="Filter songs"]');field.value=text;field.dispatchEvent(new w.Event('input'));};
     await until(()=>d.querySelectorAll('.track').length===150);

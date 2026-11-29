@@ -529,6 +529,11 @@ function renderView() {
   if (view === 'discover') {
     $('summary').textContent = 'Search YouTube for a song or artist.';
     const results = node('div');
+    const localMix = node('div', undefined, 'card local-mix-card');
+    localMix.append(node('strong', 'A fresh mix. Already on your phone.'),
+      node('p', 'Mix saved songs using your likes, artists and listening history. Works offline.'),
+      button('Create instant mix', () => instantMix(), 'primary'));
+    if (tracks.length) $('body').append(localMix);
     const search = form('Song and artist', 'Search for a song or artist', 'Search', query => searchInto(query, results));
     const controls = node('div', undefined, 'card');
     const status = node('p');
@@ -886,10 +891,10 @@ function trackMenu(track) {
     options.append(button('Skip this song in discovery', () => reject('song')));
     options.append(button('Skip this artist in discovery', () => reject('artist')));
   }
-  options.append(button('Find music like this', async () => {
+  options.append(button('Instant mix from this song', () => instantMix(track.id)));
+  options.append(button('Download up to 5 similar songs', async () => {
     daily = await api('discovery/run', 'POST', {seed_id: track.id});
-    dialog.close();
-    navigate('discover');
+    dialog.close(); navigate('discover');
   }));
   options.append(button('Play next', () => {
     addToQueue([track.id], true);
@@ -993,6 +998,46 @@ function choosePlaylist(trackOrIds) {
   }));
   renderChoices();
   modal('Add to playlist', options);
+}
+
+async function instantMix(seedId = '') {
+  // Read recent native listens before making the mix. This is a local API in the APK.
+  await refresh();
+  if (!tracks.length) return toast('Import some music to create an instant mix');
+  const seed = trackById(seedId);
+  if (seedId && !seed) return toast('That song is no longer in your library');
+  let mix = [];
+  const content = node('div', undefined, 'stack instant-mix');
+  const intro = node('p', seed ? `Starting with ${seed.title}. Uses artist and genre matches, with room for favourites and forgotten songs.`
+    : 'A fresh order for your saved music, with space between artists and fewer recent repeats.', 'muted');
+  const settings = node('div', undefined, 'mix-settings');
+  const mode = node('select'); mode.setAttribute('aria-label', 'Mix style');
+  for (const [value, text] of [['balanced', 'Balanced'], ['favourites', 'More favourites'], ['unheard', 'More first listens']]) {
+    const option = node('option', text); option.value = value; mode.append(option);
+  }
+  const length = node('select'); length.setAttribute('aria-label', 'Mix length');
+  for (const count of [15, 30, 60]) { const option = node('option', count + ' songs'); option.value = count; length.append(option); }
+  length.value = '30'; settings.append(mode, length);
+  const summary = node('p', '', 'muted'); summary.setAttribute('role', 'status');
+  const preview = node('ol', undefined, 'mix-preview');
+  const actions = node('div', undefined, 'actions');
+  actions.append(button('Play mix', () => {
+    const available = mix.map(track => trackById(track.id)).filter(Boolean);
+    if (!available.length) return toast('These songs are no longer in your library');
+    dialog.close(); shuffle = false; if (repeat === 2) repeat = 0;
+    updatePlaybackModes(); start(available, 0);
+  }, 'primary'), button('Queue mix', () => { addToQueue(mix.map(track => track.id)); dialog.close(); }),
+  button('Save to playlist', () => choosePlaylist(mix.map(track => track.id))), button('Reshuffle mix', generate));
+  function generate() {
+    mix = MusoMix.create(tracks, {seedId, mode: mode.value, limit: Number(length.value)});
+    summary.textContent = `${mix.length} ${mix.length === 1 ? 'song' : 'songs'} · ${totalTime(mix.reduce((sum, track) => sum + (track.duration || 0), 0))} · On this device`;
+    preview.replaceChildren(...mix.map(track => {
+      const item = node('li'); item.append(node('strong', track.title), node('small', track.artist)); return item;
+    }));
+  }
+  mode.onchange = length.onchange = generate;
+  generate(); content.append(intro, settings, summary, actions, preview);
+  modal('Instant mix', content);
 }
 
 function orderedTracks(container, ids, onChange, play, beforeChange = () => {}, page = (container.musoPage ||= {limit: 150})) {

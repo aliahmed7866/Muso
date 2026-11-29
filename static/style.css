@@ -105,6 +105,14 @@ header .primary { margin-left: 7px; }
 .selection-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 14px; margin-block: 12px; border: 1px solid #737d55; border-radius: 14px; background: #252b21; }
 .selection-bar strong { flex-basis: 100%; color: var(--lime); }
 .stack { display: grid; gap: 12px; }
+.instant-mix>p { margin: 0; overflow-wrap: anywhere; }
+.mix-settings { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 8px; }
+.mix-settings select { min-width: 0; width: 100%; }
+.mix-preview { padding-left: 26px; margin: 0; }
+.mix-preview li { padding: 9px 0 9px 4px; border-bottom: 1px solid var(--line); }
+.mix-preview strong, .mix-preview small { display: block; overflow-wrap: anywhere; }
+.mix-preview small { color: var(--muted); margin-top: 4px; }
+.local-mix-card { margin-bottom: 16px; }
 #audio-import-status { display: grid; gap: 10px; overflow-wrap: anywhere; }
 #audio-import-status p { margin: 0; }
 #audio-import-status progress { width: 100%; accent-color: var(--lime); }

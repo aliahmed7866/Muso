@@ -36,6 +36,7 @@ jobs:
         run: |
           node tests/listening-dom.cjs
           node tests/playlists-dom.cjs
+          node tests/mixes.cjs
       - name: Android bridge UI
         run: |
           node tests/android-bridge.cjs

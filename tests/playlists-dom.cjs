@@ -21,6 +21,7 @@ async function until(check) {
     });
     const html = await (await fetch(url)).text();
     const app = fs.readFileSync(path.join(__dirname, '../static/app.js'), 'utf8');
+    const mixes = fs.readFileSync(path.join(__dirname, '../static/mixes.js'), 'utf8');
     const sound = fs.readFileSync(path.join(__dirname, '../static/sound.js'), 'utf8');
     async function open(storage = {}, query = '') {
       const w = new JSDOM(html, {url: url + query, runScripts: 'outside-only', pretendToBeVisual: true}).window;
@@ -35,7 +36,7 @@ async function until(check) {
       w.HTMLMediaElement.prototype.pause = () => {};
       w.HTMLMediaElement.prototype.play = () => { throw Error('Restoring browsing must not start music'); };
       for (const [key, value] of Object.entries(storage)) w.localStorage.setItem(key, value);
-      w.eval(sound); w.eval(app + '\nwindow.ui = {api, refresh, navigate};');
+      w.eval(sound); w.eval(mixes); w.eval(app + '\nwindow.ui = {api, refresh, navigate};');
       await until(() => w.document.getElementById('status').textContent.includes('On this device'));
       return w;
     }

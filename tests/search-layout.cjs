@@ -110,6 +110,20 @@ const path = require('node:path');
     await page.reload(); await page.waitForFunction(()=>libraryReady);
     assert.ok(Math.abs((await page.evaluate(()=>scrollY))-scrollBefore)<5,'Reload restores library scroll');
     assert.equal(await page.evaluate(()=>audio.paused),true,'Browsing recovery stays paused');
+    await button('Discover').click(); await button('Create instant mix').click();
+    await page.waitForSelector('.mix-preview li');
+    for(const [width,height] of [[320,568],[390,844],[1280,900]]) {
+      await page.setViewportSize({width,height});
+      assert.equal(await page.locator('#dialog').evaluate(d=>d.scrollWidth<=d.clientWidth),true);
+      const mixPlay=await button('Play mix').boundingBox();
+      assert.ok(mixPlay.y+mixPlay.height<height,'Mix actions fit on '+width+'x'+height);
+      await capture('instant-mix-'+width);
+    }
+    await page.getByRole('combobox',{name:'Mix length',exact:true}).selectOption('15');
+    assert.equal(await page.locator('.mix-preview li').count(),15);
+    await page.getByRole('combobox',{name:'Mix style',exact:true}).selectOption('unheard');
+    assert.equal(await page.evaluate(()=>audio.paused),true);
+    await button('Close').click();
     assert.deepEqual(errors,[]);
     console.log('PASS: high and sticky search; immediate song access; online-search handoff; focus preservation; compact transport and long titles');
   } finally {if(browser)await browser.close();server.kill();}
