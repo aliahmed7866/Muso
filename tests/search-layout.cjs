@@ -84,6 +84,9 @@ const path = require('node:path');
       await page.getByRole('searchbox',{name:'Filter playlists'}).fill('cafe evening');
       assert.equal(await page.locator('.playlist-card').count(),1);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+      const card=await page.locator('.playlist-card').boundingBox();
+      const player=await page.locator('footer').boundingBox();
+      assert.ok(card.y+card.height<=player.y,'Playlist name and song count remain above the player at '+width);
       await capture('playlist-search-'+width);
     }
     await page.reload(); await page.waitForFunction(()=>libraryReady);

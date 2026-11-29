@@ -5,6 +5,7 @@ This APK bundles the existing Muso interface and Flask library logic in the app 
 ## Changes in 0.7.0
 
 - Search playlists by name with accent-insensitive, multi-word matching. Sort by name or song count; render 60 cards at a time and load more as needed.
+- Short phone screens use compact playlist rows so names and song counts remain above the player controls.
 - Find a playlist quickly in **Add to playlist**. Existing membership is labelled, duplicate additions are disabled, and large collections are paged.
 - Playlist editing shows unsaved changes and offers **Undo edits**. Android Back, Close and Escape ask before discarding a changed draft. Saving blocks dismissal until the request finishes; a failed or conflicting save keeps the draft.
 - Restore the last collection, search, sort, artist/album/genre group, loaded pages and scroll position after a reload or Activity recreation. Stale or corrupt context falls back safely; imports/discover deep links take precedence. Browsing recovery never starts playback.
