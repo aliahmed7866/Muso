@@ -55,15 +55,19 @@ class AndroidPlayerTest {
         // stop() retains the queue and position; clearMediaItems() would invalidate this test.
         main { controller.stop() }
         waitFor { main { controller.playbackState == androidx.media3.common.Player.STATE_IDLE } }
+        // The controller reports IDLE before Media3 removes its notification.
+        // Let that asynchronous update finish before destroying the service.
+        waitFor { context.getSystemService(android.app.NotificationManager::class.java).activeNotifications.isEmpty() }
+        instrumentation.waitForIdleSync()
         main { controller.release() }
+        context.stopService(android.content.Intent(context, PlaybackService::class.java))
         waitFor {
-            // Controller unbinding and notification startService calls are asynchronous.
-            context.stopService(android.content.Intent(context, PlaybackService::class.java))
             @Suppress("DEPRECATION")
             val running = context.getSystemService(android.app.ActivityManager::class.java).getRunningServices(Int.MAX_VALUE)
             running.none { it.service.className == PlaybackService::class.java.name } && main { PlaybackService.activeInstances == 0 }
         }
     }
+
     private fun findWeb(view: View): WebView? {
         if (view is WebView) return view
         if (view is ViewGroup) for (index in 0 until view.childCount) findWeb(view.getChildAt(index))?.let { return it }
