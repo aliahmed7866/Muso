@@ -1,5 +1,8 @@
 """In-process Muso backend: no socket, server, shell or Termux dependency."""
 import json
+import math
+import random
+import unicodedata
 import re
 import threading
 import time
@@ -83,6 +86,49 @@ def items(ids):
         result.append(dict(id=track_id, title=track['title'], artist=track['artist'],
                            album=track['album'], path=str(path)))
     return json.dumps(result)
+
+
+def continuation_items(queued, recent, seed_id):
+    """Choose five playable saved songs, keeping current and upcoming songs unique."""
+    queued, recent = json.loads(queued), json.loads(recent)
+    for values in (queued, recent):
+        if not isinstance(values, list) or len(values) > 10000 or not all(
+                isinstance(value, str) and len(value) <= 200 for value in values):
+            raise ValueError('Invalid continuation queue')
+    blocked, heard = set(queued), set(recent)
+    with _store.db() as db:
+        rows = [dict(row) for row in db.execute(
+            'SELECT id,artist,genre,liked,plays,last_played,filename FROM tracks')]
+    seed = next((row for row in rows if row['id'] == seed_id), {})
+    def normalise(value):
+        return ''.join(char for char in unicodedata.normalize('NFKD', value or '')
+                       if not unicodedata.combining(char)).casefold().strip()
+    now = time.time()
+    ranked = []
+    for row in rows:
+        if row['id'] in blocked:
+            continue
+        age = max(0, now - (row['last_played'] or 0)) / 86400
+        weight = 1 + 3 * bool(row['liked']) + min(3, age / 14)
+        if not row['plays']:
+            weight += 2
+        if seed.get('genre') and normalise(row['genre']) == normalise(seed['genre']):
+            weight += 3
+        performer = normalise(row['artist'])
+        if performer and performer != 'unknown artist' and performer == normalise(seed.get('artist')):
+            weight += 2
+        if age < 1:
+            weight *= 0.25
+        ranked.append((row['id'] in heard, -math.log(max(random.random(), 1e-12)) / weight, row))
+    ranked.sort(key=lambda value: value[:2])
+    chosen = []
+    for _, _, row in ranked:
+        path = (_store.media / row['filename']).resolve()
+        if path.parent == _store.media and path.is_file():
+            chosen.append(row['id'])
+            if len(chosen) == 5:
+                break
+    return items(json.dumps(chosen))
 
 
 def played(track_id):
