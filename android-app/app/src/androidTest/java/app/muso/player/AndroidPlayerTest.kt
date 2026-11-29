@@ -42,13 +42,13 @@ class AndroidPlayerTest {
         instrumentation.runOnMainSync { result = block() }
         @Suppress("UNCHECKED_CAST") return result as T
     }
-    private fun waitFor(predicate: () -> Boolean) {
+    private fun waitFor(message: () -> String = { "Condition did not become true" }, predicate: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 15000
         while (System.currentTimeMillis() < deadline) {
             if (predicate()) return
             Thread.sleep(100)
         }
-        assertTrue("Condition did not become true", predicate())
+        assertTrue(message(), predicate())
     }
     private fun stopServiceForRecovery(controller: MediaController) {
         // Finish pending player/notification updates before testing a new service instance.
@@ -64,15 +64,73 @@ class AndroidPlayerTest {
             running.none { it.service.className == PlaybackService::class.java.name } && main { PlaybackService.activeInstances == 0 }
         }
     }
+    private fun findWeb(view: View): WebView? {
+        if (view is WebView) return view
+        if (view is ViewGroup) for (index in 0 until view.childCount) findWeb(view.getChildAt(index))?.let { return it }
+        return null
+    }
+
+    private fun webResult(scenario: ActivityScenario<MainActivity>, script: String): String {
+        val done = CountDownLatch(1)
+        var result = ""
+        scenario.onActivity { activity ->
+            findWeb(activity.window.decorView)!!.evaluateJavascript(script) { result = it; done.countDown() }
+        }
+        assertTrue("WebView did not evaluate the layout", done.await(5, TimeUnit.SECONDS))
+        return result
+    }
+
+    private fun checkKeyboardSearch(scenario: ActivityScenario<MainActivity>) {
+        val field = "document.querySelector('#search-dock input')"
+        waitFor { webResult(scenario, "document.body.classList.contains('has-playback')") == "true" }
+        // Tap through Android's input system so WebView establishes an IME connection.
+        val tap = JSONArray(webResult(scenario, """
+            (() => {
+              const r = $field.getBoundingClientRect();
+              return [(r.left + r.width / 2) * devicePixelRatio, (r.top + r.height / 2) * devicePixelRatio];
+            })()
+        """.trimIndent()))
+        val origin = IntArray(2)
+        scenario.onActivity { findWeb(it.window.decorView)!!.getLocationOnScreen(origin) }
+        val x = origin[0] + tap.getDouble(0).toInt()
+        val y = origin[1] + tap.getDouble(1).toInt()
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand("input tap $x $y")).use { it.readBytes() }
+        fun keyboardDetails() = webResult(scenario, "[MusoAndroid.keyboardVisible, innerWidth, innerHeight, visualViewport.height, document.activeElement.outerHTML.slice(0,180), document.body.className]")
+        waitFor({ "Android keyboard and focused-search layout: " + keyboardDetails() }) {
+            var keyboardShown = false
+            scenario.onActivity { activity ->
+                keyboardShown = androidx.core.view.ViewCompat.getRootWindowInsets(activity.window.decorView)
+                    ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
+            }
+            keyboardShown && webResult(scenario, "document.body.classList.contains('keyboard-search')") == "true"
+        }
+        instrumentation.sendStringSync("Android")
+        waitFor { webResult(scenario, "$field.value.toLowerCase() === 'android'") == "true" }
+        val bothTappable = """
+            (() => {
+              const rows = [...document.querySelectorAll('.track')].slice(0, 2);
+              const dock = document.querySelector('#search-dock').getBoundingClientRect();
+              return rows.length === 2 && rows.every(row => {
+                const box = row.getBoundingClientRect();
+                const target = row.querySelector('.song');
+                const tap = target.getBoundingClientRect();
+                return box.top >= dock.bottom && box.bottom <= visualViewport.height &&
+                  target.contains(document.elementFromPoint(tap.x + tap.width / 2, tap.y + tap.height / 2));
+              });
+            })()
+        """.trimIndent()
+        assertEquals("Two whole song rows must be tappable above the Android keyboard", "true", webResult(scenario, bothTappable))
+        screenshot("keyboard-search", scenario)
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        waitFor { webResult(scenario, "!MusoAndroid.keyboardVisible && !document.body.classList.contains('keyboard-search') && document.querySelector('footer').offsetHeight > 0") == "true" }
+        assertEquals("true", webResult(scenario, "$field.value.toLowerCase() === 'android'"))
+        webResult(scenario, "$field.blur(); $field.value = ''; $field.dispatchEvent(new Event('input', { bubbles: true }))")
+    }
+
     private fun screenshot(name: String, scenario: ActivityScenario<MainActivity>) {
         // DOM assertions can complete before Chromium has committed its next visual frame.
         val frame = CountDownLatch(1)
         scenario.onActivity { activity ->
-            fun findWeb(view: View): WebView? {
-                if (view is WebView) return view
-                if (view is ViewGroup) for (index in 0 until view.childCount) findWeb(view.getChildAt(index))?.let { return it }
-                return null
-            }
             val web = findWeb(activity.window.decorView)!!
             web.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
                 override fun onComplete(requestId: Long) { web.postDelayed({ frame.countDown() }, 250) }
@@ -152,6 +210,9 @@ class AndroidPlayerTest {
                 return SessionPayloads.take(response.extras.getString("payload")!!)
             }
             fun state() = command(JSONObject().put("op", "state"))
+            command(JSONObject().put("op", "load").put("items", items).put("current", id2))
+            command(JSONObject().put("op", "pause"))
+            checkKeyboardSearch(scenario)
             command(JSONObject().put("op", "load").put("items", items).put("current", id1).put("repeat", 0))
             waitFor { main { controller.isPlaying } }
             // Stop the Activity's visible lifecycle: the service must own the next track.

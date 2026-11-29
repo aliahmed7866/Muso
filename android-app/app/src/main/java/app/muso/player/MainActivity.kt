@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
     private var controller: MediaController? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var destroyed = false
+    private var keyboardVisible = false
     private var pageReady = false
     private var sharedText: String? = null
     private val transferWake = object : Runnable {
@@ -74,6 +75,18 @@ class MainActivity : ComponentActivity() {
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
+        }
+        // Content insets may already be consumed by the decor view during adjustResize.
+        // Read the original window insets after layout so IME visibility survives that path.
+        root.viewTreeObserver.addOnGlobalLayoutListener {
+            val windowInsets = ViewCompat.getRootWindowInsets(root)
+            if (windowInsets != null) {
+                val visible = windowInsets.isVisible(WindowInsetsCompat.Type.ime())
+                if (visible != keyboardVisible) {
+                    keyboardVisible = visible
+                    publishKeyboardState()
+                }
+            }
         }
         val loading = TextView(this).apply {
             text = "Muso\nGetting your music ready…"; textSize = 24f
@@ -118,6 +131,7 @@ class MainActivity : ComponentActivity() {
             }
             override fun onPageFinished(view: WebView, url: String) {
                 pageReady = url == "$ORIGIN/"
+                publishKeyboardState()
                 deliverShare()
             }
         }
@@ -253,6 +267,12 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); readShare(intent); deliverShare() }
     private fun readShare(intent: Intent) {
         if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.take(4000)
+    }
+    private fun publishKeyboardState() {
+        if (pageReady && !destroyed) web.evaluateJavascript(
+            "if (window.MusoAndroid) { MusoAndroid.keyboardVisible = $keyboardVisible; window.dispatchEvent(new Event('muso-keyboard')); }",
+            null
+        )
     }
     private fun deliverShare() {
         val text = sharedText ?: return
