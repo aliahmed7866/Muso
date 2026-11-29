@@ -74,12 +74,19 @@ class MainActivity : ComponentActivity() {
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            val visible = insets.isVisible(WindowInsetsCompat.Type.ime())
-            if (visible != keyboardVisible) {
-                keyboardVisible = visible
-                publishKeyboardState()
-            }
             insets
+        }
+        // Content insets may already be consumed by the decor view during adjustResize.
+        // Read the original window insets after layout so IME visibility survives that path.
+        root.viewTreeObserver.addOnGlobalLayoutListener {
+            val windowInsets = ViewCompat.getRootWindowInsets(root)
+            if (windowInsets != null) {
+                val visible = windowInsets.isVisible(WindowInsetsCompat.Type.ime())
+                if (visible != keyboardVisible) {
+                    keyboardVisible = visible
+                    publishKeyboardState()
+                }
+            }
         }
         val loading = TextView(this).apply {
             text = "Muso\nGetting your music ready…"; textSize = 24f

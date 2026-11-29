@@ -42,13 +42,13 @@ class AndroidPlayerTest {
         instrumentation.runOnMainSync { result = block() }
         @Suppress("UNCHECKED_CAST") return result as T
     }
-    private fun waitFor(predicate: () -> Boolean) {
+    private fun waitFor(message: () -> String = { "Condition did not become true" }, predicate: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 15000
         while (System.currentTimeMillis() < deadline) {
             if (predicate()) return
             Thread.sleep(100)
         }
-        assertTrue("Condition did not become true", predicate())
+        assertTrue(message(), predicate())
     }
     private fun stopServiceForRecovery(controller: MediaController) {
         // Finish pending player/notification updates before testing a new service instance.
@@ -95,7 +95,15 @@ class AndroidPlayerTest {
         val x = origin[0] + tap.getDouble(0).toInt()
         val y = origin[1] + tap.getDouble(1).toInt()
         ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand("input tap $x $y")).use { it.readBytes() }
-        waitFor { webResult(scenario, "MusoAndroid.keyboardVisible && document.body.classList.contains('keyboard-search')") == "true" }
+        fun keyboardDetails() = webResult(scenario, "[MusoAndroid.keyboardVisible, innerWidth, innerHeight, visualViewport.height, document.activeElement.outerHTML.slice(0,180), document.body.className]")
+        waitFor({ "Android keyboard and focused-search layout: " + keyboardDetails() }) {
+            var keyboardShown = false
+            scenario.onActivity { activity ->
+                keyboardShown = androidx.core.view.ViewCompat.getRootWindowInsets(activity.window.decorView)
+                    ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
+            }
+            keyboardShown && webResult(scenario, "document.body.classList.contains('keyboard-search')") == "true"
+        }
         instrumentation.sendStringSync("Android")
         waitFor { webResult(scenario, "$field.value.toLowerCase() === 'android'") == "true" }
         val bothTappable = """

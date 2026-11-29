@@ -415,13 +415,17 @@ function recapPlays(plays) {
 }
 
 const searchDock = $('search-dock');
+let searchViewportHeight = 0;
 
 function updateSearchLayout() {
   const active = document.activeElement;
   const height = window.visualViewport?.height ?? window.innerHeight;
-  const keyboardSpace = native ? native.keyboardVisible :
-    height <= 500 || window.innerHeight - height > 120;
-  const compact = active?.tagName === 'INPUT' && searchDock.contains(active)
+  const focused = active?.tagName === 'INPUT' && searchDock.contains(active);
+  if (!focused) searchViewportHeight = 0;
+  else if (!searchViewportHeight) searchViewportHeight = height;
+  const resized = searchViewportHeight - height > 120 || window.innerHeight - height > 120;
+  const keyboardSpace = native ? native.keyboardVisible || resized : height <= 500 || resized;
+  const compact = focused
     && (window.innerWidth <= 720 || (height < 500 && window.innerWidth <= 1100)) && keyboardSpace;
   const wasCompact = document.body.classList.contains('keyboard-search');
   document.body.classList.toggle('keyboard-search', Boolean(compact));
