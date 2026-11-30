@@ -69,6 +69,7 @@ jobs:
             adb pull /sdcard/Download/muso-audio-import-result.png android-app/screenshots/audio-import-result.png
             adb pull /sdcard/Download/muso-continuous-play.png android-app/screenshots/continuous-play.png
             adb pull /sdcard/Download/muso-keyboard-search.png android-app/screenshots/keyboard-search.png
+            adb pull /sdcard/Download/muso-discovery-settings.png android-app/screenshots/discovery-settings.png
             adb pull /sdcard/Download/muso-instant-mix.png android-app/screenshots/instant-mix.png
       - uses: actions/upload-artifact@v4
         if: always()

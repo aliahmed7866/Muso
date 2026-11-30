@@ -128,6 +128,8 @@ class AndroidPlayerTest {
             })()
         """.trimIndent()
         assertEquals("Two whole song rows must be tappable above the Android keyboard", "true", webResult(scenario, bothTappable))
+        assertEquals("Search keeps 16 CSS pixels above the field", "true", webResult(scenario,
+            "document.querySelector('#search-dock input').getBoundingClientRect().top >= 15"))
         screenshot("keyboard-search", scenario)
         instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         waitFor { webResult(scenario, "!MusoAndroid.keyboardVisible && !document.body.classList.contains('keyboard-search') && document.querySelector('footer').offsetHeight > 0") == "true" }
@@ -181,6 +183,27 @@ class AndroidPlayerTest {
                 } catch (_: Throwable) { false }
             }
             screenshot("library", scenario)
+            onWebView().withElement(findElement(Locator.CSS_SELECTOR, "[data-view='discover']")).perform(webClick())
+            onWebView().withElement(findElement(Locator.XPATH, "//button[text()='Discovery settings']")).perform(webClick())
+            waitFor { webResult(scenario, "!!document.querySelector('.discovery-settings')") == "true" }
+            webResult(scenario, """
+                document.querySelector('[aria-label="Discovery direction"]').value = 'adventurous';
+                document.querySelector('[aria-label="Genre or style guidance"]').value = 'indie soul, jazz';
+                document.querySelector('[aria-label="Songs per manual batch"]').value = '3';
+            """.trimIndent())
+            screenshot("discovery-settings", scenario)
+            webResult(scenario, "document.querySelector('.discovery-settings').requestSubmit()")
+            waitFor { webResult(scenario, "!document.querySelector('#dialog').open") == "true" }
+            scenario.recreate()
+            waitFor { webResult(scenario, "typeof libraryReady !== 'undefined' && libraryReady") == "true" }
+            onWebView().withElement(findElement(Locator.XPATH, "//button[text()='Discovery settings']")).perform(webClick())
+            waitFor { webResult(scenario, "!!document.querySelector('.discovery-settings')") == "true" }
+            assertEquals("adventurous", webResult(scenario, "document.querySelector('[aria-label=\"Discovery direction\"]').value").trim('"'))
+            assertEquals("3", webResult(scenario, "document.querySelector('[aria-label=\"Songs per manual batch\"]').value").trim('"'))
+            assertEquals("indie soul, jazz", webResult(scenario, "document.querySelector('[aria-label=\"Genre or style guidance\"]').value").trim('"'))
+            assertEquals("false", webResult(scenario, "daily.enabled"))
+            onWebView().withElement(findElement(Locator.ID, "close")).perform(webClick())
+            onWebView().withElement(findElement(Locator.CSS_SELECTOR, "[data-view='library']")).perform(webClick())
             fun expectHeading(title: String) = waitFor {
                 try {
                     onWebView().withElement(findElement(Locator.ID, "heading")).check(webMatches(getText(), containsString(title)))

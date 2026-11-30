@@ -1,6 +1,16 @@
-# Muso Android 0.8 — offline instant mixes and a smaller phone APK
+# Muso Android 10.0 — configurable discovery and comfortable search
 
 This APK bundles the existing Muso interface and Flask library logic in the app with Chaquopy. Requests run in process: **no Termux, localhost server, port, shell or separate installation is required**. Native Media3 ExoPlayer and a MediaSessionService own audio playback, the queue, media notification, Bluetooth transport, audio focus, headphones disconnect handling, sleep timers and listening counts. Closing/recreating the screen does not own or stop music.
+
+## Changes in 10.0
+
+- Search has 16 CSS pixels of top and side breathing room while the keyboard is open. Two complete, tappable songs remain visible even in a 320×220 CSS-pixel viewport.
+- Discover → **Discovery settings** saves Familiar, Balanced or New artists, library/liked/recent seeds, up to three genre or style hints, separate manual batch and automatic daily limits (1–10), live/remix/cover filters, and optional tracks up to 30 minutes. Default limits remain five. Automatic discovery stays opt-in on Android.
+- **Stop batch** and saving changed settings prevent stale downloads from entering the library. A newer batch cannot be overwritten by an older search or failure. Exclusions can be added from any song and restored in Discover; finds retain an explanation of their actual search starting point.
+- A bounded five-minute search cache reduces repeated source requests. Candidates are ranked across seed searches with artist variety and a modest novelty preference. Saved sources, recordings and exclusions are checked again before saving. There is no added dependency, paid API or model.
+- **How it works** explains the metadata-based approach, mobile-data/background limitations and linked primary research. Genre hints guide queries; title-based recording filters and search results cannot guarantee musical similarity or exact classification. See [discovery design](discovery-design.md).
+- Portable **muso-portable-1** remains unchanged, including legacy imports and duplicate-safe merges. New discovery settings and exclusions are device preferences and are not carried in portable backups.
+- VersionName **10.0**, versionCode **12**, same personal package, ARM64 target and retained signing key. Includes the 0.9 native continuous-play option, remembered offline mixes and custom sleep timers.
 
 ## Changes in 0.8.0
 
@@ -43,7 +53,7 @@ This APK bundles the existing Muso interface and Flask library logic in the app 
 
 ## Install / compatibility
 
-**Personal installation:** version 0.8 uses `app.muso.player.personal`, labelled **Muso**, and is signed outside CI with a retained personal keystore. Keep the supplied private signing backup for future updates. It installs alongside earlier Muso/Preview packages; their original signing keys are still required to update those packages. Move music using **Save Android backup** in the old app, then import the complete ZIP under **Transfer & backup** in the new one. Verify the imported music before removing an old app. A JSON catalogue alone contains no audio.
+**Personal installation:** version 10.0 uses `app.muso.player.personal`, labelled **Muso**, and is signed outside CI with a retained personal keystore. Keep the supplied private signing backup for future updates. It installs alongside earlier Muso/Preview packages; their original signing keys are still required to update those packages. Move music using **Save Android backup** in the old app, then import the complete ZIP under **Transfer & backup** in the new one. Verify the imported music before removing an old app. A JSON catalogue alone contains no audio.
 
 Android 8 or newer on **64-bit ARM phones** (a separate x86_64 build is used for emulator tests), with a current Android System WebView. Install the signed release APK supplied with this work. If Android reports an incompatible existing package, the old debug preview has a different signing certificate; Android will not install one certificate over another. Export any app-owned data before removing an existing version. The older 0.1 preview only read phone music and never owned those audio files.
 

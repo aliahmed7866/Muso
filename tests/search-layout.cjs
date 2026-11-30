@@ -140,6 +140,8 @@ const path = require('node:path');
       await page.setViewportSize({width,height});
       await search.fill('Focus song');
       await page.waitForSelector('body.keyboard-search');
+      const fieldBox=await search.boundingBox();
+      assert.ok(fieldBox.y>=15 && fieldBox.x>=16,'Search gets top and side breathing room');
       const targets=await page.locator('.track').evaluateAll(rows=>rows.slice(0,2).map(row=>{
         const rect=row.getBoundingClientRect(), song=row.querySelector('.song');
         const tap=song.getBoundingClientRect();
@@ -171,6 +173,25 @@ const path = require('node:path');
     await second.locator('.song').click();
     await page.waitForFunction(id=>current===id,targetId);
     assert.equal(await page.locator('body.keyboard-search').count(),0);
+    await page.setViewportSize({width:390,height:844});
+    await button('Discover').click(); await button('Discovery settings').click();
+    for(const [width,height] of [[320,568],[390,844]]) {
+      await page.setViewportSize({width,height});
+      assert.equal(await page.locator('#dialog').evaluate(d=>d.scrollWidth<=d.clientWidth),true);
+      await capture('discovery-settings-'+width);
+      const save=button('Save discovery settings');
+      await save.scrollIntoViewIfNeeded();
+      assert.equal(await save.evaluate(el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}),true);
+    }
+    await page.getByRole('combobox',{name:'Discovery direction',exact:true}).selectOption('adventurous');
+    await page.getByRole('textbox',{name:'Genre or style guidance',exact:true}).fill('jazz, indie soul');
+    await button('Save discovery settings').click();
+    await page.waitForSelector('#dialog', {state:'hidden'});
+    await button('Discovery settings').click();
+    assert.equal(await page.getByRole('combobox',{name:'Discovery direction',exact:true}).inputValue(),'adventurous');
+    assert.equal(await page.getByRole('textbox',{name:'Genre or style guidance',exact:true}).inputValue(),'jazz, indie soul');
+    await button('Close').click();
+    await capture('discovery-configured');
     assert.deepEqual(errors,[]);
     console.log('PASS: high and sticky search; immediate song access; online-search handoff; focus preservation; compact transport and long titles');
   } finally {if(browser)await browser.close();server.kill();}

@@ -544,6 +544,101 @@ function matchingPlaylists(query) {
   return playlists.filter(playlist => words.every(word => normaliseSearch(playlist.name).includes(word)));
 }
 
+const discoveryModes = {familiar:'Familiar artists', balanced:'Balanced', adventurous:'New artists'};
+
+async function discoverySettings() {
+  const latest = await api('discovery');
+  daily = latest;
+  const original = {...latest.settings};
+  const edit = node('form', undefined, 'stack discovery-settings');
+  const fields = {};
+  function select(name, title, choices, hint) {
+    const label = node('label', title), input = node('select');
+    input.setAttribute('aria-label', title);
+    for (const [value, text] of choices) { const option = node('option', text); option.value = value; input.append(option); }
+    input.value = original[name]; fields[name] = input;
+    label.append(input); if (hint) label.append(node('small', hint, 'muted')); edit.append(label);
+  }
+  select('mode', 'Discovery direction', Object.entries(discoveryModes),
+    'Familiar keeps to artists you have. Balanced favours variety. New artists excludes artists already in your library.');
+  select('seeds', 'Starting point', [['library','My library'], ['liked','Liked songs'], ['recent','Played in the last 30 days']],
+    'Likes and listening help choose starting songs. New finds influence future searches after you play or like them.');
+  const focusLabel = node('label', 'Genre or style guidance');
+  const focus = node('input'); focus.type = 'text'; focus.maxLength = 100;
+  focus.setAttribute('aria-label', 'Genre or style guidance'); focus.placeholder = 'e.g. indie soul, Urdu pop, jazz';
+  focus.value = original.focus; fields.focus = focus;
+  focusLabel.append(focus, node('small', 'Up to three styles, separated by commas. Guides search terms; genre matches are not guaranteed. Works without a library in Balanced or New artists.', 'muted'));
+  edit.append(focusLabel);
+  const limits = Array.from({length:10}, (_, i) => [String(i + 1), String(i + 1) + (i ? ' songs' : ' song')]);
+  select('batch_size', 'Songs per manual batch', limits, 'Discover Now saves up to this many songs. You can stop a batch at any time.');
+  select('daily_limit', 'Automatic daily ceiling', limits, 'Automatic additions stop when today’s total reaches this number. Manual batches can add more.');
+  const versions = node('fieldset', undefined, 'stack discovery-versions');
+  versions.append(node('legend', 'Recording choices'));
+  for (const [name, title] of [['allow_live','Include live and session recordings'], ['allow_remixes','Include remixes and edits'],
+    ['allow_covers','Include covers and tributes'], ['long_tracks','Allow tracks up to 30 minutes']]) {
+    const label = node('label', undefined, 'discovery-check'), input = node('input');
+    input.type = 'checkbox'; input.checked = original[name]; input.setAttribute('aria-label', title);
+    fields[name] = input; label.append(input, node('span', title)); versions.append(label);
+  }
+  versions.append(node('small', 'Filters use source titles and duration. Unlabelled versions may slip through. Standard tracks are 30 seconds–9 minutes.', 'muted'));
+  edit.append(versions);
+  const note = node('p', 'Saving changes stops any current manual batch. Already saved music stays in your library.', 'muted');
+  const save = node('button', 'Save discovery settings', 'primary'); save.type = 'submit';
+  const actions = node('div', undefined, 'discovery-save'); actions.append(save);
+  edit.append(note, actions);
+  const values = () => Object.fromEntries(Object.entries(fields).map(([key, input]) => [key,
+    input.type === 'checkbox' ? input.checked : ['batch_size','daily_limit'].includes(key) ? Number(input.value) : input.value]));
+  const dirty = () => JSON.stringify(values()) !== JSON.stringify(Object.fromEntries(Object.keys(fields).map(key => [key, original[key]])));
+  let saving = false;
+  edit.onsubmit = async event => {
+    event.preventDefault(); if (saving) return; saving = true; save.disabled = true;
+    try {
+      daily = await api('discovery', 'PATCH', {settings:values()});
+      dismissGuard = null; dialog.close(); updateDailyControls?.(); toast('Discovery settings saved');
+    } catch (error) { toast(error.message); }
+    finally { saving = false; save.disabled = false; }
+  };
+  if (modal('Discovery settings', edit)) dismissGuard = () => !saving && (!dirty() || confirm('Discard unsaved discovery settings?'));
+}
+
+async function discoveryExclusions() {
+  const {items} = await api('discovery/feedback');
+  const content = node('div', undefined, 'stack discovery-exclusions');
+  content.append(node('p', 'Exclusions affect future discovery. They never delete your saved music.', 'muted'));
+  if (!items.length) content.append(node('p', 'No exclusions. You can exclude a song or artist from any song’s options.'));
+  const count = node('small', `${items.length} exclusions`); content.append(count);
+  for (const item of items) {
+    const row = node('div', undefined, 'discovery-exclusion');
+    const label = node('div'); label.append(node('strong', item.label), node('small', item.kind === 'artist' ? 'Artist' : 'Song'));
+    const restore = button('Restore', async () => {
+      restore.disabled = true;
+      try {
+        await api('discovery/feedback', 'DELETE', {kind:item.kind, value:item.value});
+        row.remove(); count.textContent = `${content.querySelectorAll('.discovery-exclusion').length} exclusions`;
+        toast('Allowed in future discovery');
+      } finally { restore.disabled = false; }
+    }, undefined, 'Restore ' + item.label);
+    row.append(label, restore); content.append(row);
+  }
+  modal('Discovery exclusions', content);
+}
+
+function discoveryHelp() {
+  const content = node('div', undefined, 'stack discovery-help');
+  content.append(node('p', 'A little familiarity, a little exploration. Research suggests that the right balance varies with your goals and mood, so you choose the direction.'),
+    node('p', 'Muso builds YouTube searches from artist names, song titles, genre tags and your style guidance. Likes and play counts help choose seeds; artist variety helps rank the results. It checks saved sources, matching recordings and your exclusions before saving audio.'),
+    node('p', 'This is a lightweight metadata search, with no audio mood analysis or paid recommendation service. Results depend on source availability and labels. “New artists” means new to this library, not necessarily new to you.'),
+    node('p', 'Automatic discovery requires internet and runs while Muso’s process is alive. It can use mobile data and storage. Android may stop it in the background; this is not an exact-time daily alarm. Use Discover Now when you want a batch immediately.'),
+    node('p', 'A song’s options show why it was found and let you exclude its song or artist. Restore exclusions from Discover. Settings and exclusions stay on this device; portable backups continue to carry music, playlists, likes and listening history.'),
+    node('strong', 'Research behind the controls'));
+  for (const [title, url] of [
+    ['Balancing familiarity and discovery · CIKM 2021', 'https://research.atspotify.com/publications/algorithmic-balancing-of-familiarity-similarity-discovery-in-music-recommendations'],
+    ['Listener goals and discovery satisfaction · SIGIR 2018', 'https://research.atspotify.com/publications/understanding-and-evaluating-user-satisfaction-with-music-discovery'],
+    ['User insights on recommendation diversity · ISMIR 2020', 'https://program.ismir2020.net/static/final_papers/311.pdf']
+  ]) { const link = node('a', title); link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer'; content.append(link); }
+  modal('How discovery works', content);
+}
+
 function renderView() {
   updateDailyControls = null;
   const playlist = playlists.find(item => item.id === view);
@@ -593,7 +688,7 @@ function renderView() {
       run.disabled = true;
       let failure = '';
       try {
-        daily = await api('discovery/run', 'POST');
+        daily = await api('discovery/run', 'POST', {});
       } catch (error) {
         failure = error.message;
       } finally {
@@ -601,29 +696,38 @@ function renderView() {
       }
       if (failure) runStatus.textContent = failure;
     }, 'primary');
+    const stop = button('Stop batch', async () => {
+      daily = await api('discovery/cancel', 'POST', {}); updateDaily();
+    });
+    const direction = node('p', '', 'muted');
     const toggle = button('', async () => {
       daily = await api('discovery', 'PATCH', {enabled: !daily.enabled});
       updateDaily();
     });
     function updateDaily() {
+      const config = daily.settings || {};
+      direction.textContent = `${discoveryModes[config.mode] || 'Balanced'} · Up to ${daily.batch_size || 5} per batch` + (config.focus ? ` · ${config.focus}` : '');
       status.textContent = daily.enabled
         ? `${daily.added} saved today. ${daily.added >= daily.limit ? 'Automatic discovery is complete for today.' : `Automatic discovery runs until ${daily.limit} are saved.`}`
         : 'Automatic additions are paused.';
       toggle.textContent = daily.enabled ? 'Pause daily discovery' : 'Enable daily discovery';
       const request = daily.manual;
       run.disabled = ['queued', 'running'].includes(request?.status);
+      stop.hidden = !run.disabled;
       if (run.disabled) {
         runStatus.textContent = (request.status === 'running' ? 'Looking for music…' : 'Queued…') +
-          ` ${request.added} of ${daily.limit} saved in this batch.`;
+          ` ${request.added} of ${daily.batch_size || 5} saved in this batch.`;
       } else {
-        const saved = request?.status === 'done' ? `${request.added} songs saved. ` : '';
+        const saved = ['done','cancelled','failed'].includes(request?.status) ? `${request.added} songs saved. ` : '';
         runStatus.textContent = saved + (request?.message || '');
       }
     }
     if (daily) {
       const actions = node('div', undefined, 'actions');
-      actions.append(run, button('View Daily Finds', () => navigate('finds')), toggle);
-      controls.append(node('strong', 'Daily discovery'), status, actions, runStatus);
+      actions.append(run, stop, button('View Daily Finds', () => navigate('finds')), toggle);
+      const configure = node('div', undefined, 'actions');
+      configure.append(button('Discovery settings', discoverySettings), button('Exclusions', discoveryExclusions), button('How it works', discoveryHelp, 'quiet'));
+      controls.append(node('strong', 'Your discovery'), direction, status, actions, runStatus, configure);
       updateDaily();
       updateDailyControls = updateDaily;
       $('body').append(controls);
@@ -933,6 +1037,9 @@ function trackMenu(track) {
     options.append(node('small', quality + ' · Saved audio', 'muted'));
   }
   if (track.discovered_on) {
+    options.append(node('p', track.discovery_reason || 'Found by an earlier discovery batch using your library.', 'discovery-reason'));
+  }
+  {
     const reject = async kind => {
       await api('tracks/' + track.id + '/discovery-feedback', 'POST', {kind});
       dialog.close();
@@ -942,7 +1049,7 @@ function trackMenu(track) {
     options.append(button('Skip this artist in discovery', () => reject('artist')));
   }
   options.append(button('Instant mix from this song', () => instantMix(track.id)));
-  options.append(button('Download up to 5 similar songs', async () => {
+  options.append(button(`Discover from this song · up to ${daily?.batch_size || 5}`, async () => {
     daily = await api('discovery/run', 'POST', {seed_id: track.id});
     dialog.close(); navigate('discover');
   }));

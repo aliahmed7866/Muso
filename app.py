@@ -50,6 +50,10 @@ CREATE TABLE IF NOT EXISTS daily_discovery (
 CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS discovery_feedback (
  kind TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(kind,value));
+CREATE TABLE IF NOT EXISTS discovery_labels (
+ kind TEXT NOT NULL, value TEXT NOT NULL, label TEXT NOT NULL, PRIMARY KEY(kind,value));
+CREATE TABLE IF NOT EXISTS discovery_explanations (
+ track_id TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE, reason TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS listening_events (
  id INTEGER PRIMARY KEY, track_id TEXT NOT NULL, title TEXT NOT NULL,
  artist TEXT NOT NULL, played_at REAL NOT NULL);
@@ -68,6 +72,8 @@ class Store:
         self.media.mkdir(exist_ok=True)
         self.temp = self.root / 'imports'
         self.temp.mkdir(exist_ok=True)
+        self.discovery_changed = threading.Event()
+        self.discovery_cache = {}
         with self.db() as db:
             db.executescript(SCHEMA)
             db.execute('BEGIN IMMEDIATE')
@@ -138,7 +144,8 @@ class Store:
                        (track_id, track['title'], 'Already in your library' if already_saved else
                         'Ready to play offline', time.time(), job['id']))
 
-    def add_track(self, path, metadata, discovery_day=None, manual=False, *, result=None):
+    def add_track(self, path, metadata, discovery_day=None, manual=False, *, result=None,
+                  discovery_context=None, discovery_reason=''):
         path = Path(path)
         digest = hashlib.sha256()
         with path.open('rb') as f:
@@ -150,7 +157,8 @@ class Store:
             db.execute('BEGIN IMMEDIATE')
             if discovery_day:
                 status = self.discovery_status(db)
-                if discovery_day != date.today().isoformat() or not self.can_discover(status, manual):
+                if (discovery_day != date.today().isoformat()
+                        or not self.can_discover(status, manual, discovery_context)):
                     return None
             existing = self.saved_source(db, source_url) if source_url else None
             if not existing:
@@ -178,6 +186,8 @@ class Store:
                             int(metadata.get('bitrate') or 0), track_id))
                 if discovery_day:
                     db.execute('INSERT INTO daily_discovery VALUES (?,?)', (discovery_day, track_id))
+                    db.execute('INSERT INTO discovery_explanations VALUES (?,?)',
+                               (track_id, discovery_reason[:700]))
                     if manual:
                         db.execute('UPDATE discovery_requests SET added=added+1 WHERE id=1')
             except Exception:
@@ -225,37 +235,59 @@ class Store:
 
     def discovery_status(self, db):
         setting = db.execute("SELECT value FROM preferences WHERE key='discovery'").fetchone()
+        config = discovery.settings(db)
+        revisions = dict(db.execute("SELECT key,value FROM preferences WHERE key IN ('discovery_revision','discovery_token')"))
         added = db.execute('SELECT count(*) FROM daily_discovery WHERE day=?', (date.today().isoformat(),)).fetchone()[0]
         manual = db.execute('SELECT status,added,message FROM discovery_requests WHERE id=1').fetchone()
-        return dict(enabled=not setting or setting[0] == '1', added=added, limit=5,
+        return dict(enabled=not setting or setting[0] == '1', added=added, limit=config['daily_limit'],
+                    settings=config, batch_size=config['batch_size'],
+                    revision=revisions.get('discovery_revision', ''), token=revisions.get('discovery_token', ''),
                     manual=dict(manual) if manual else dict(status='idle', added=0, message=''))
 
     @staticmethod
-    def can_discover(status, manual):
+    def can_discover(status, manual, context=None):
+        if context and context['revision'] != status['revision']:
+            return False
         if manual:
             request = status['manual']
-            return request['status'] == 'running' and request['added'] < status['limit']
-        return status['enabled'] and status['added'] < status['limit']
+            return (request['status'] == 'running' and request['added'] < status['batch_size']
+                    and (context is None or context['token'] == status['token']))
+        return (status['enabled'] and status['added'] < status['limit']
+                and status['manual']['status'] not in ('queued', 'running'))
+
+    @staticmethod
+    def stop_discovery(db, message):
+        db.execute("UPDATE discovery_requests SET status='cancelled',message=? WHERE status IN ('queued','running')", (message,))
+        db.execute("INSERT OR REPLACE INTO preferences VALUES ('discovery_token',?)", (uuid.uuid4().hex,))
 
     def process_discovery_request(self, day):
         with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
             row = db.execute("SELECT added FROM discovery_requests WHERE status='queued'").fetchone()
             if row is None:
                 return False
             db.execute("UPDATE discovery_requests SET status='running' WHERE id=1")
+            context = self.discovery_status(db)
         try:
-            outcome = discovery.run(self, day, manual=True)
+            outcome = discovery.run(self, day, manual=True, context=context)
             with self.db() as db:
+                db.execute('BEGIN IMMEDIATE')
                 status = self.discovery_status(db)
+                if status['token'] != context['token'] or status['manual']['status'] != 'running':
+                    return True
                 added = status['manual']['added']
-                more = added < status['limit'] and outcome in ('saved', 'yield')
-                message = '' if more else ('Batch complete.' if added >= status['limit'] else
-                                           'No more suitable matches found in this batch.')
+                more = added < status['batch_size'] and outcome in ('saved', 'yield')
+                message = '' if more else ('Batch complete.' if added >= status['batch_size'] else
+                                           'No more suitable matches. Try broader settings or another starting point.')
                 db.execute('UPDATE discovery_requests SET status=?,message=? WHERE id=1',
                            ('queued' if more else 'done', message))
         except Exception as exc:
             logging.getLogger(__name__).exception('Requested discovery failed')
             with self.db() as db:
+                db.execute('BEGIN IMMEDIATE')
+                status = self.discovery_status(db)
+                if status['token'] != context['token'] or status['manual']['status'] != 'running':
+                    return True
                 db.execute("UPDATE discovery_requests SET status='failed',message=? WHERE id=1",
                            ((str(exc)[:700] if isinstance(exc, importer.ImportFailure) else
                              'Discovery failed. Check the Muso server log and try again.'),))
@@ -272,7 +304,8 @@ class Store:
             day = date.today().isoformat()
             if self.process_discovery_request(day):
                 continue
-            if day != last_day or time.monotonic() >= next_attempt:
+            if self.discovery_changed.is_set() or day != last_day or time.monotonic() >= next_attempt:
+                self.discovery_changed.clear()
                 last_day, next_attempt = day, time.monotonic() + 1800
                 try:
                     if discovery.run(self, day) == 'saved':
@@ -364,8 +397,9 @@ def create_app(data_dir=None):
             tracks = [dict(r) for r in db.execute("""
                 SELECT t.id,t.title,t.artist,t.album,t.duration,t.source,t.source_url,
                        t.liked,t.plays,t.last_played,t.created,t.genre,t.codec,t.bitrate,
-                       d.day AS discovered_on
+                       d.day AS discovered_on, e.reason AS discovery_reason
                 FROM tracks AS t LEFT JOIN daily_discovery AS d ON d.track_id=t.id
+                LEFT JOIN discovery_explanations AS e ON e.track_id=t.id
                 ORDER BY t.created DESC,t.rowid ASC
             """)]
             playlists = [dict(r) for r in db.execute('SELECT * FROM playlists ORDER BY created')]
@@ -391,7 +425,44 @@ def create_app(data_dir=None):
             track = track_exists(db, track_id)
             value = discovery.feedback_key(kind, track['title'], track['artist'])
             db.execute('INSERT OR IGNORE INTO discovery_feedback VALUES (?,?)', (kind, value))
+            label = discovery.artist_name(track['artist']) if kind == 'artist' else track['title'] + ' · ' + track['artist']
+            db.execute('INSERT OR REPLACE INTO discovery_labels VALUES (?,?,?)', (kind, value, label))
         return jsonify(ok=True)
+
+    @app.get('/api/discovery/feedback')
+    def get_discovery_feedback():
+        with store.db() as db:
+            rows = [dict(row) for row in db.execute('''
+                SELECT f.kind,f.value,coalesce(l.label,f.value) AS label FROM discovery_feedback f
+                LEFT JOIN discovery_labels l ON l.kind=f.kind AND l.value=f.value ORDER BY f.kind,label
+            ''')]
+            # Older versions only retained normalized keys. Recover readable names when possible.
+            for row in rows:
+                if row['label'] == row['value']:
+                    for track in db.execute('SELECT title,artist FROM tracks'):
+                        if discovery.feedback_key(row['kind'], track['title'], track['artist']) == row['value']:
+                            row['label'] = (discovery.artist_name(track['artist']) if row['kind'] == 'artist'
+                                            else track['title'] + ' · ' + track['artist'])
+                            break
+            return jsonify(items=rows)
+
+    @app.delete('/api/discovery/feedback')
+    def restore_discovery_feedback():
+        data = body()
+        if data.get('kind') not in ('song', 'artist') or not isinstance(data.get('value'), str):
+            abort(400, 'Choose an excluded song or artist.')
+        with store.db() as db:
+            values = (data['kind'], data['value'])
+            db.execute('DELETE FROM discovery_feedback WHERE kind=? AND value=?', values)
+            db.execute('DELETE FROM discovery_labels WHERE kind=? AND value=?', values)
+        return jsonify(ok=True)
+
+    @app.post('/api/discovery/cancel')
+    def cancel_discovery():
+        with store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            store.stop_discovery(db, 'Batch stopped. Songs already saved are kept.')
+            return jsonify(store.discovery_status(db))
 
     @app.post('/api/discovery/run')
     def request_discovery():
@@ -410,20 +481,37 @@ def create_app(data_dir=None):
                     abort(409, 'Add the artist to this song before using it for discovery.')
                 if discovery.is_blocked(db, '', seed['artist']):
                     abort(409, 'This artist is excluded from discovery.')
-            elif not discovery.seeds_for(db):
-                abort(409, 'Add a song with a known artist before running discovery.')
+            elif not discovery.seeds_for(db, status['settings']):
+                if not status['settings']['focus'] or status['settings']['mode'] == 'familiar':
+                    abort(409, 'No eligible starting songs. Change the starting point or add genre guidance in Discovery settings.')
             db.execute("INSERT OR REPLACE INTO preferences VALUES ('discovery_seed',?)", (seed_id or '',))
             db.execute("INSERT OR REPLACE INTO discovery_requests VALUES (1,'queued',0,'')")
+            db.execute("INSERT OR REPLACE INTO preferences VALUES ('discovery_token',?)", (uuid.uuid4().hex,))
             return jsonify(store.discovery_status(db)), 202
 
     @app.patch('/api/discovery')
     def update_discovery():
-        enabled = body().get('enabled')
-        if not isinstance(enabled, bool):
+        data = body()
+        if not data or set(data) - {'enabled', 'settings'}:
+            abort(400, 'Choose discovery settings to update.')
+        if 'enabled' in data and not isinstance(data['enabled'], bool):
             abort(400, 'enabled must be true or false.')
         with store.db() as db:
-            db.execute("INSERT OR REPLACE INTO preferences VALUES ('discovery',?)", ('1' if enabled else '0',))
-            return jsonify(store.discovery_status(db))
+            db.execute('BEGIN IMMEDIATE')
+            if 'settings' in data:
+                try:
+                    config = discovery.validate_settings(data['settings'], discovery.settings(db))
+                except ValueError as exc:
+                    abort(400, str(exc))
+                if config != discovery.settings(db):
+                    store.stop_discovery(db, 'Settings changed. Start a new batch to use them.')
+                    db.execute("INSERT OR REPLACE INTO preferences VALUES ('discovery_settings',?)", (json.dumps(config),))
+                    db.execute("INSERT OR REPLACE INTO preferences VALUES ('discovery_revision',?)", (uuid.uuid4().hex,))
+            if 'enabled' in data:
+                db.execute("INSERT OR REPLACE INTO preferences VALUES ('discovery',?)", ('1' if data['enabled'] else '0',))
+            status = store.discovery_status(db)
+        store.discovery_changed.set()
+        return jsonify(status)
 
     @app.get('/api/stats')
     def stats():
