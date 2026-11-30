@@ -201,6 +201,8 @@ def cached_search(store, query):
 
 def run(store, day, manual=False, context=None):
     with store.db() as db:
+        # Settings and their revision must come from the same SQLite snapshot.
+        db.execute('BEGIN')
         context = context or store.discovery_status(db)
         if not store.can_discover(store.discovery_status(db), manual, context):
             return

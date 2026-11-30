@@ -196,6 +196,22 @@ class DiscoveryTests(unittest.TestCase):
             discovery.run(self.store, self.day)
         self.assertFalse(search.called)
 
+    def test_auto_settings_snapshot_cannot_mix_old_config_with_new_revision(self):
+        self.client.patch('/api/discovery', json={'enabled': True}, headers=self.headers)
+        real_settings = discovery.settings
+        changed = False
+        def racing_settings(db):
+            nonlocal changed
+            config = real_settings(db)
+            if not changed:
+                changed = True
+                self.change(mode='familiar')
+            return config
+        with patch('discovery.settings', side_effect=racing_settings), patch('importer.search') as search:
+            discovery.run(self.store, self.day)
+        self.assertFalse(search.called)
+        self.assertEqual(self.status()['added'], 0)
+
     def test_cache_reuses_searches_but_expired_entries_refresh(self):
         with patch('importer.search', return_value=[self.entry()]) as search:
             discovery.cached_search(self.store, 'query')

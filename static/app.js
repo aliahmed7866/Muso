@@ -628,7 +628,7 @@ function discoveryHelp() {
   content.append(node('p', 'A little familiarity, a little exploration. Research suggests that the right balance varies with your goals and mood, so you choose the direction.'),
     node('p', 'Muso builds YouTube searches from artist names, song titles, genre tags and your style guidance. Likes and play counts help choose seeds; artist variety helps rank the results. It checks saved sources, matching recordings and your exclusions before saving audio.'),
     node('p', 'This is a lightweight metadata search, with no audio mood analysis or paid recommendation service. Results depend on source availability and labels. “New artists” means new to this library, not necessarily new to you.'),
-    node('p', 'Automatic discovery requires internet and runs while Muso’s process is alive. It can use mobile data and storage. Android may stop it in the background; this is not an exact-time daily alarm. Use Discover Now when you want a batch immediately.'),
+    node('p', 'Automatic discovery requires internet and runs while Muso’s process is alive. It can use mobile data and storage. Android may stop it in the background; this is not an exact-time daily alarm. Use Discover Now when you want a batch immediately. Stopping a batch prevents further saves; a source request already in progress may finish.'),
     node('p', 'A song’s options show why it was found and let you exclude its song or artist. Restore exclusions from Discover. Settings and exclusions stay on this device; portable backups continue to carry music, playlists, likes and listening history.'),
     node('strong', 'Research behind the controls'));
   for (const [title, url] of [
