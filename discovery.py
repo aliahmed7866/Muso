@@ -1,9 +1,11 @@
 """Find a few more recordings around the listener's favourites."""
 import hashlib
+import json
 import math
 import random
 import re
 import shutil
+import time
 import unicodedata
 from datetime import date
 
@@ -72,11 +74,62 @@ def same_recording(db, metadata):
             return row
 
 
-def candidate(entry):
+DEFAULT_SETTINGS = {
+    'mode': 'balanced', 'seeds': 'library', 'focus': '', 'batch_size': 5, 'daily_limit': 5,
+    'allow_live': True, 'allow_remixes': True, 'allow_covers': False, 'long_tracks': False,
+}
+
+
+def validate_settings(update, current=None):
+    if not isinstance(update, dict) or set(update) - DEFAULT_SETTINGS.keys():
+        raise ValueError('Choose valid discovery settings.')
+    result = dict(current or DEFAULT_SETTINGS)
+    for name, value in update.items():
+        if name in ('batch_size', 'daily_limit'):
+            if type(value) is not int or not 1 <= value <= 10:
+                raise ValueError('Song limits must be whole numbers from 1 to 10.')
+        elif name in ('allow_live', 'allow_remixes', 'allow_covers', 'long_tracks'):
+            if type(value) is not bool:
+                raise ValueError('Version choices must be true or false.')
+        elif name == 'mode':
+            if value not in ('familiar', 'balanced', 'adventurous'):
+                raise ValueError('Choose familiar, balanced or adventurous discovery.')
+        elif name == 'seeds':
+            if value not in ('library', 'liked', 'recent'):
+                raise ValueError('Choose library, liked songs or recent listening.')
+        elif name == 'focus':
+            if not isinstance(value, str) or len(value) > 100 or len(value.split(',')) > 3:
+                raise ValueError('Add up to three styles separated by commas, within 100 characters.')
+            value = ', '.join(' '.join(part.split()) for part in value.split(',') if part.strip())
+        result[name] = value
+    return result
+
+
+def settings(db):
+    row = db.execute("SELECT value FROM preferences WHERE key='discovery_settings'").fetchone()
+    try:
+        return validate_settings(json.loads(row[0])) if row else dict(DEFAULT_SETTINGS)
+    except (ValueError, TypeError):
+        return dict(DEFAULT_SETTINGS)
+
+
+def allowed_version(title, duration, config):
+    if not 30 <= duration <= (1800 if config['long_tracks'] else 540):
+        return False
+    if re.search(r'\b(playlist|karaoke|reaction|slowed|sped up|type beat|hour mix|full album)\b', title, re.I):
+        return False
+    for option, pattern in [('allow_live', r'\b(live|concert|session)\b'),
+                            ('allow_remixes', r'\b(remix|rework|edit|mashup)\b'),
+                            ('allow_covers', r'\b(cover|tribute)\b')]:
+        if not config[option] and re.search(pattern, title, re.I):
+            return False
+    return True
+
+
+def candidate(entry, config=None):
+    config = config or DEFAULT_SETTINGS
     title, artist = entry['title'], entry['artist']
-    if not 70 <= entry['duration'] <= 540:
-        return None
-    if re.search(r'\b(playlist|karaoke|reaction|cover|slowed|sped up|type beat|hour mix)\b', title, re.I):
+    if not allowed_version(title, entry['duration'], config):
         return None
     topic = artist.casefold().endswith(' - topic')
     official = bool(re.search(r'\bofficial (?:audio|music video)\b', title, re.I))
@@ -87,21 +140,27 @@ def candidate(entry):
     prefix = artist + ' - '
     if title.casefold().startswith(prefix.casefold()):
         title = title[len(prefix):]
-    return title, artist
+    return (title, artist) if title.strip() and artist.strip() else None
 
 
-def seeds_for(db):
-    return list(db.execute("""
+def seeds_for(db, config=None):
+    config = config or DEFAULT_SETTINGS
+    condition = {'library': '1', 'liked': 't.liked=1',
+                 'recent': "t.last_played IS NOT NULL AND t.last_played>=?"}[config['seeds']]
+    args = (time.time() - 30 * 86400,) if config['seeds'] == 'recent' else ()
+    rows = db.execute(f"""
         SELECT t.title,t.artist,t.genre,t.liked,t.plays,t.last_played FROM tracks AS t
         LEFT JOIN daily_discovery AS d ON t.id=d.track_id
         WHERE trim(t.artist) NOT IN ('', 'Unknown artist', 'YouTube')
-          AND (d.track_id IS NULL OR t.liked=1)
+          AND (d.track_id IS NULL OR t.liked=1 OR t.plays>0) AND ({condition})
         ORDER BY t.liked DESC, t.last_played DESC, t.plays DESC, t.created DESC LIMIT 200
-    """))
+    """, args)
+    blocked = {r[0] for r in db.execute("SELECT value FROM discovery_feedback WHERE kind='artist'")}
+    return [row for row in rows if key(artist_name(row['artist'])) not in blocked]
 
 
-def discovery_queries(seeds, blocked_artists, rng):
-    # Select at most one seed per performer before weighting favourites.
+def discovery_queries(seeds, blocked_artists, rng, config=None):
+    config = config or DEFAULT_SETTINGS
     by_artist = {}
     for seed in seeds:
         name = artist_name(seed['artist'])
@@ -109,22 +168,46 @@ def discovery_queries(seeds, blocked_artists, rng):
             by_artist.setdefault(key(name), (name, seed))
     choices = sorted(by_artist.values(), key=lambda pair: rng.random() ** (
         1 / (1 + 3 * pair[1]['liked'] + math.log1p(max(0, pair[1]['plays'])))
-    ), reverse=True)[:4]
+    ), reverse=True)[:3]
+    focuses = [part.strip() for part in config['focus'].split(',') if part.strip()]
     queries = []
-    for artist, seed in choices:
-        if seed['genre']:
-            queries.append((f"{seed['genre']} {artist} similar artists official audio", artist, True))
-        queries.append((f"{seed['title']} {artist} similar songs official audio", artist, True))
-        queries.append((f"{artist} official audio", artist, False))
-    return sorted(queries, key=lambda query: not query[2])
+    for index, (artist, seed) in enumerate(choices):
+        focus = focuses[index % len(focuses)] if focuses else seed['genre']
+        if config['mode'] != 'familiar':
+            anchor = focus or seed['title']
+            queries.append((f"{anchor} {artist} similar artists official audio", artist, True,
+                            f"Search guided by {artist}" + (f" and {focus}." if focus else '.')))
+        if config['mode'] != 'adventurous':
+            queries.append((f"{artist} {focus} official audio", artist, False,
+                            f"More from {artist}" + (f" with {focus} guidance." if focus else '.')))
+    if config['mode'] != 'familiar':
+        for focus in focuses:
+            queries.append((f"{focus} music official audio", '', True, f"Your style guidance: {focus}."))
+    return queries[:9]
 
 
-def run(store, day, manual=False):
+def cached_search(store, query):
+    # One worker owns this small cache. Every reuse still applies current exclusions,
+    # library membership and duplicate checks. Avoid fetching the same six results per song.
+    now = time.monotonic()
+    store.discovery_cache = {q: v for q, v in store.discovery_cache.items() if now - v[0] < 300}
+    if query not in store.discovery_cache:
+        results = importer.search(query)
+        if len(store.discovery_cache) >= 24:
+            del store.discovery_cache[next(iter(store.discovery_cache))]
+        store.discovery_cache[query] = (now, results)
+    return store.discovery_cache[query][1]
+
+
+def run(store, day, manual=False, context=None):
     with store.db() as db:
-        status = store.discovery_status(db)
-        if not store.can_discover(status, manual):
+        # Settings and their revision must come from the same SQLite snapshot.
+        db.execute('BEGIN')
+        context = context or store.discovery_status(db)
+        if not store.can_discover(store.discovery_status(db), manual, context):
             return
-        seeds = seeds_for(db)
+        config = context['settings']
+        seeds = seeds_for(db, config)
         if manual:
             selected = db.execute("""
                 SELECT t.title,t.artist,t.genre,t.liked,t.plays FROM tracks t
@@ -133,59 +216,83 @@ def run(store, day, manual=False):
             if selected is not None:
                 seeds = [selected]
         feedback = {(row['kind'], row['value']) for row in db.execute('SELECT kind,value FROM discovery_feedback')}
+        known_artists = {key(artist_name(row[0])) for row in db.execute('SELECT DISTINCT artist FROM tracks')}
         recent_artists = {key(artist_name(row['artist'])) for row in db.execute("""
             SELECT t.artist FROM daily_discovery d JOIN tracks t ON d.track_id=t.id
             ORDER BY t.created DESC LIMIT 12
         """)}
     blocked_artists = {value for kind, value in feedback if kind == 'artist'}
+
+    def gate(db):
+        if not store.can_discover(store.discovery_status(db), manual, context):
+            return 'stopped'
+        if (day != date.today().isoformat()
+                or db.execute("SELECT 1 FROM jobs WHERE status='queued' LIMIT 1").fetchone()):
+            return 'yield'
+
+    def mode_accepts(performer):
+        known = key(artist_name(performer)) in known_artists
+        return (config['mode'] != 'familiar' or known) and (config['mode'] != 'adventurous' or not known)
+
     rng = random.SystemRandom()
-    seen = set()
-    for query, artist, explore in discovery_queries(seeds, blocked_artists, rng):
+    matches, seen, failures = [], set(), []
+    queries = discovery_queries(seeds, blocked_artists, rng, config)
+    for query, artist, explore, reason in queries:
         with store.db() as db:
-            status = store.discovery_status(db)
-            if not store.can_discover(status, manual):
-                return
-            if (day != date.today().isoformat()
-                    or db.execute("SELECT 1 FROM jobs WHERE status='queued' LIMIT 1").fetchone()):
-                return 'yield'
-        matches = []
-        for entry in importer.search(query):
-            info = candidate(entry)
+            result = gate(db)
+            if result:
+                return result
+        try:
+            entries = cached_search(store, query)
+        except importer.ImportFailure as exc:
+            failures.append(exc)
+            continue
+        for entry in entries:
+            info = candidate(entry, config)
             if info is None or entry['url'] in seen:
                 continue
             title, performer = info
             artist_key = key(artist_name(performer))
-            if artist_key in blocked_artists or ('song', feedback_key('song', title, performer)) in feedback:
+            if not mode_accepts(performer) or artist_key in blocked_artists:
+                continue
+            if ('song', feedback_key('song', title, performer)) in feedback:
                 continue
             if not explore and artist_key != key(artist):
                 continue
-            score = 4 * (artist_key not in recent_artists) + 2 * (explore and artist_key != key(artist))
-            score += entry['artist'].endswith(' - Topic')
-            matches.append((score, entry, title, performer))
-        for _, entry, title, performer in sorted(matches, key=lambda match: match[0], reverse=True):
             seen.add(entry['url'])
-            with store.db() as db:
-                status = store.discovery_status(db)
-                if not store.can_discover(status, manual):
-                    return
-                if (day != date.today().isoformat()
-                        or db.execute("SELECT 1 FROM jobs WHERE status='queued' LIMIT 1").fetchone()):
-                    return 'yield'
-                if store.saved_source(db, entry['url']) or same_recording(db, {
-                    'title': title, 'artist': performer, 'duration': entry['duration']
-                }):
-                    continue
-            folder = store.temp / ('discovery-' + hashlib.sha256(entry['url'].encode()).hexdigest()[:20])
-            shutil.rmtree(folder, ignore_errors=True)
-            try:
-                path, metadata = importer.download(entry['url'], folder)
-                if key(metadata['title']) == key(entry['title']):
-                    metadata['title'] = title
-                if key(metadata['artist']) == key(entry['artist']):
-                    metadata['artist'] = performer
-                if store.add_track(path, metadata, discovery_day=day, manual=manual):
-                    return 'saved'
-            except importer.ImportFailure:
+            # Artist variety is stronger than the small new-artist bonus in Balanced.
+            score = 4 * (artist_key not in recent_artists) + 2 * (artist_key not in known_artists)
+            score += entry['artist'].casefold().endswith(' - topic')
+            explanation = reason + (' New artist to your library.' if artist_key not in known_artists
+                                     else ' Artist already in your library.')
+            matches.append((score, rng.random(), entry, title, performer, explanation))
+    if queries and len(failures) == len(queries):
+        raise failures[-1]
+    for _, _, entry, title, performer, reason in sorted(matches, key=lambda match: match[:2], reverse=True):
+        with store.db() as db:
+            result = gate(db)
+            if result:
+                return result
+            if store.saved_source(db, entry['url']) or same_recording(db, {
+                'title': title, 'artist': performer, 'duration': entry['duration']
+            }) or is_blocked(db, title, performer):
                 continue
-            finally:
-                shutil.rmtree(folder, ignore_errors=True)
+        folder = store.temp / ('discovery-' + hashlib.sha256(entry['url'].encode()).hexdigest()[:20])
+        shutil.rmtree(folder, ignore_errors=True)
+        try:
+            path, metadata = importer.download(entry['url'], folder)
+            if key(metadata['title']) == key(entry['title']):
+                metadata['title'] = title
+            if key(metadata['artist']) == key(entry['artist']):
+                metadata['artist'] = performer
+            if not mode_accepts(metadata['artist']) or not allowed_version(metadata['title'], metadata['duration'], config):
+                continue
+            if store.add_track(path, metadata, discovery_day=day, manual=manual,
+                               discovery_context=context, discovery_reason=reason):
+                return 'saved'
+        except importer.ImportFailure as exc:
+            failures.append(exc)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+    if failures:
+        raise failures[-1]
