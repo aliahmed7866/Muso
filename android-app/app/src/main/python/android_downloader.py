@@ -1,6 +1,7 @@
 """Use yt-dlp as a library; Android cannot launch a Python/Node/FFmpeg shell."""
 import re
 import time
+import logging
 from pathlib import Path
 from importer import ImportFailure, normalize_link
 
@@ -29,7 +30,31 @@ def search(query):
                 for e in (data or {}).get('entries', []) if e and
                 re.fullmatch(r'[\w-]{11}', e.get('id', ''), re.ASCII)]
     except Exception as exc:
-        raise ImportFailure('Online search is unavailable from this source. Check your connection and retry.') from exc
+        raise ImportFailure(_failure_message(exc, search=True)) from exc
+
+
+def _failure_message(exc, search=False):
+    """User-facing diagnosis without echoing source URLs or extractor internals."""
+    detail = str(exc).casefold()
+    if any(phrase in detail for phrase in ('private video', 'video unavailable', 'not available in your country',
+                                            'not available in your region', 'age-restricted', 'age restricted')):
+        return 'This video is private or unavailable in your region. Try a different official recording.'
+    if 'sign in to confirm' in detail or 'not a bot' in detail or 'login required' in detail:
+        return 'YouTube requested a sign-in or verification. Muso cannot complete that request. Try another recording.'
+    if '403' in detail or 'forbidden' in detail:
+        return 'YouTube refused this audio request (403). Retry later, or choose another recording.'
+    if any(phrase in detail for phrase in ('n challenge', 'js challenge', 'signature extraction', 'player response')):
+        return 'YouTube changed its player challenge. An updated Muso downloader may be needed.'
+    if any(phrase in detail for phrase in ('requested format is not available', 'no video formats',
+                                            'no formats found', 'no audio-only stream')):
+        return 'This source did not offer a separate audio stream to Muso. Search for another official audio version.'
+    if 'does not pass filter' in detail or 'is_live' in detail:
+        return 'Live streams and recordings over one hour cannot be imported.'
+    if any(phrase in detail for phrase in ('timed out', 'timeout', 'connection', 'network is unreachable')):
+        return 'The source connection failed. Check your connection and retry.'
+    if search:
+        return 'Online search failed. Check your connection and try again.'
+    return 'The source could not be imported on Android. Retry, or try another recording.'
 
 
 def download(url, folder):
@@ -48,20 +73,25 @@ def download(url, folder):
         with YoutubeDL(opts) as ydl:
             info = ydl.extract_info(canonical, download=True)
         if not info or info.get('vcodec') != 'none':
-            raise ValueError('No audio-only stream')
+            raise ImportFailure('This source did not offer a separate audio stream to Muso. '
+                                'Search for another official audio version.')
         ext = str(info.get('ext', ''))
         if ext not in {'mp3','m4a','opus','ogg','flac','wav','webm','aac'}:
-            raise ValueError('Unsupported audio container')
+            raise ImportFailure('This source returned an audio container that Android cannot play. '
+                                'Try another recording.')
         path = folder / ('source.' + ext)
         if not path.is_file() or not path.stat().st_size:
-            raise ValueError('No audio returned')
+            raise ImportFailure('The download finished without a usable audio file. Retry later.')
         return path, dict(title=info.get('track') or info.get('title') or 'Untitled',
                           artist=info.get('artist') or info.get('uploader') or 'Unknown artist',
                           album=info.get('album') or '', genre=info.get('genre') or '',
                           duration=info.get('duration') or 0, source=provider,
                           source_url=canonical, codec=info.get('acodec') or ext,
                           bitrate=round(info.get('abr') or 0))
+    except ImportFailure:
+        raise
     except Exception as exc:
-        raise ImportFailure('This source did not provide downloadable audio on Android. '
-                            'The source may be restricted or temporarily unavailable. '
-                            'You can still import an audio file from your phone.') from exc
+        # Keep the raw extractor error out of saved job messages. It can contain
+        # a signed CDN URL, account details, or device-specific paths.
+        logging.getLogger(__name__).warning('Android source import failed: %s', type(exc).__name__)
+        raise ImportFailure(_failure_message(exc)) from exc

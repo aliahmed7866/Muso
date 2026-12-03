@@ -2,6 +2,12 @@
 
 This APK bundles the existing Muso interface and Flask library logic in the app with Chaquopy. Requests run in process: **no Termux, localhost server, port, shell or separate installation is required**. Native Media3 ExoPlayer and a MediaSessionService own audio playback, the queue, media notification, Bluetooth transport, audio focus, headphones disconnect handling, sleep timers and listening counts. Closing/recreating the screen does not own or stop music.
 
+## Fix in 10.0.1
+
+- Updated the bundled yt-dlp extractor to 2026.11.23. The previous 10.0 build bundled 2026.10.26, which predates the YouTube player challenge fix released on 23 November. This is a likely cause of reported missing audio, though the old app concealed the exact extractor error.
+- Android now distinguishes a missing separate audio stream, verification/region limits, 403 responses, connection errors, and player challenge failures. Messages omit raw source URLs and extractor data. The app still saves the original audio-only stream with no added dependency.
+- Package and signing identity are unchanged. Version code 13 supports an in-place update. Portable backup format is unchanged.
+
 ## Changes in 10.0
 
 - Search has 16 CSS pixels of top and side breathing room while the keyboard is open. Two complete, tappable songs remain visible even in a 320×220 CSS-pixel viewport.
