@@ -161,6 +161,8 @@ class AndroidPlayerTest {
     @Test fun fullAppAndNativeBackgroundQueue() {
         val backend = EmbeddedEngine.start(context).get(60, TimeUnit.SECONDS)
         assertTrue(ChallengeRuntime.supported())
+        assertEquals("2026.11.23", com.chaquo.python.Python.getInstance()
+            .getModule("yt_dlp.version").get("__version__").toString())
         assertEquals("42", ChallengeRuntime.evaluate("console.log(6 * 7)"))
         val first = wav("Android first", 2, 440.0)
         val second = wav("Android second", 30, 880.0)

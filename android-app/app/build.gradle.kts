@@ -20,8 +20,8 @@ android {
         applicationId = if (personalBuild) "app.muso.player.personal" else "app.muso.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "10.0"
+        versionCode = 13
+        versionName = "10.0.1"
         manifestPlaceholders["musoAppLabel"] = "Muso"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -56,7 +56,8 @@ chaquopy {
             install("Flask==3.1.2")
             install("mutagen==1.47.0")
             install("yt-dlp-ejs==0.8.0")
-            install("yt-dlp==2026.10.26")
+            // Fixes YouTube's late-November player challenge and no-format failures.
+            install("yt-dlp==2026.11.23")
         }
     }
     sourceSets.getByName("main").srcDir(layout.buildDirectory.dir("generated/python"))
