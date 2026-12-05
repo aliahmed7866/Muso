@@ -74,7 +74,7 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(restarted['batch_size'], 2)
         for invalid in [None, [], {'daily_limit': 0}, {'batch_size': True}, {'allow_live': 1},
                         {'mode': 'anything'}, {'seeds': 'anything'}, {'focus': 'a,b,c,d,e,f,g'}, {'focus': 4},
-                        {'exclude_anime': 1}, {'paid': True}]:
+                        {'focus': 'a' * 145 + ',b,c'}, {'exclude_anime': 1}, {'paid': True}]:
             response = self.client.patch('/api/discovery', json={'enabled': True, 'settings': invalid}, headers=self.headers)
             self.assertEqual(response.status_code, 400, invalid)
             self.assertFalse(self.status()['enabled'])

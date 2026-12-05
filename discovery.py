@@ -126,6 +126,8 @@ def validate_settings(update, current=None):
                 if cleaned:
                     parts.setdefault(key(cleaned), cleaned)
             value = ', '.join(parts.values())
+            if len(value) > 150:
+                raise ValueError('Keep style guidance within 150 characters, including separators.')
         result[name] = value
     return result
 
