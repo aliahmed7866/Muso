@@ -132,3 +132,11 @@ Regression coverage includes a 12,004-song library, search beyond rendered rows,
 - Version 0.6.0 (code 7), with the existing playback, queue, import, transfer and Termux service behavior retained.
 
 The `search-layout.cjs` browser check covers search order, pinned search, first-song visibility, online-search handoff, refresh focus and compact transport at small phone sizes, including very long titles.
+
+## 10.1.0 taste-guided discovery
+
+Discovery starts with Bedroom Pop, Art Pop, Desi Pop and Soft Rock. In **Discover → Discovery settings**, toggle these genre shortcuts or enter up to six styles. Balanced and New artists reserve a search for every selected style, including when the library is empty. Familiar artists continues to use saved artists. These are search preferences, not verified genre classifications or imported Spotify listening statistics.
+
+**Exclude Anime from discovery** starts enabled. Explicit Anime, Anisong, Anison and Japanese anime labels are checked on starting songs, search candidates and downloaded title/genre/album metadata, then rechecked before saving. Unlabelled connections can still pass. Japanese pop, non-anime soundtracks and artists who also perform anime songs are not categorically excluded. Manual search/import and saved songs remain available. The filter is reversible in settings.
+
+Existing custom style guidance is preserved. The previous empty default adopts the four styles on upgrade; clearing it and saving in 10.1 stays cleared after restart. Existing recording choices, batch limits and discovery on/off state are preserved. No Spotify connection is required.

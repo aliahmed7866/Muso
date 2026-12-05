@@ -74,10 +74,30 @@ def same_recording(db, metadata):
             return row
 
 
+TOP_GENRES = ('Bedroom Pop', 'Art Pop', 'Desi Pop', 'Soft Rock')
 DEFAULT_SETTINGS = {
-    'mode': 'balanced', 'seeds': 'library', 'focus': '', 'batch_size': 5, 'daily_limit': 5,
+    'mode': 'balanced', 'seeds': 'library', 'focus': ', '.join(TOP_GENRES), 'batch_size': 5, 'daily_limit': 5,
     'allow_live': True, 'allow_remixes': True, 'allow_covers': False, 'long_tracks': False,
+    'exclude_anime': True,
 }
+
+
+def anime_labelled(metadata):
+    """Use explicit labels, never language or an artist's nationality."""
+    # sqlite3.Row and dictionaries are both used for seeds.
+    values = dict(metadata)
+    labels = ' '.join(str(values.get(name) or '') for name in ('title', 'genre', 'album'))
+    labels = unicodedata.normalize('NFKC', labels)
+    return bool(re.search(r'\b(?:anime|ani[\s-]?songs?|anison)\b|アニメ|アニソン', labels, re.I))
+
+
+def allowed_style(metadata, config):
+    return not config.get('exclude_anime', True) or not anime_labelled(metadata)
+
+
+def style_focuses(config):
+    return [part.strip() for part in config['focus'].split(',')
+            if part.strip() and allowed_style({'genre': part}, config)]
 
 
 def validate_settings(update, current=None):
@@ -88,7 +108,7 @@ def validate_settings(update, current=None):
         if name in ('batch_size', 'daily_limit'):
             if type(value) is not int or not 1 <= value <= 10:
                 raise ValueError('Song limits must be whole numbers from 1 to 10.')
-        elif name in ('allow_live', 'allow_remixes', 'allow_covers', 'long_tracks'):
+        elif name in ('allow_live', 'allow_remixes', 'allow_covers', 'long_tracks', 'exclude_anime'):
             if type(value) is not bool:
                 raise ValueError('Version choices must be true or false.')
         elif name == 'mode':
@@ -98,9 +118,16 @@ def validate_settings(update, current=None):
             if value not in ('library', 'liked', 'recent'):
                 raise ValueError('Choose library, liked songs or recent listening.')
         elif name == 'focus':
-            if not isinstance(value, str) or len(value) > 100 or len(value.split(',')) > 3:
-                raise ValueError('Add up to three styles separated by commas, within 100 characters.')
-            value = ', '.join(' '.join(part.split()) for part in value.split(',') if part.strip())
+            if not isinstance(value, str) or len(value) > 150 or len(value.split(',')) > 6:
+                raise ValueError('Add up to six styles separated by commas, within 150 characters.')
+            parts = {}
+            for part in value.split(','):
+                cleaned = ' '.join(part.split())
+                if cleaned:
+                    parts.setdefault(key(cleaned), cleaned)
+            value = ', '.join(parts.values())
+            if len(value) > 150:
+                raise ValueError('Keep style guidance within 150 characters, including separators.')
         result[name] = value
     return result
 
@@ -108,7 +135,12 @@ def validate_settings(update, current=None):
 def settings(db):
     row = db.execute("SELECT value FROM preferences WHERE key='discovery_settings'").fetchone()
     try:
-        return validate_settings(json.loads(row[0])) if row else dict(DEFAULT_SETTINGS)
+        saved = json.loads(row[0]) if row else {}
+        # Upgrade the previous empty default once. Preserve custom styles and
+        # an intentional clear saved with this version's exclude_anime field.
+        if isinstance(saved, dict) and 'exclude_anime' not in saved and not saved.get('focus'):
+            saved['focus'] = DEFAULT_SETTINGS['focus']
+        return validate_settings(saved)
     except (ValueError, TypeError):
         return dict(DEFAULT_SETTINGS)
 
@@ -129,7 +161,7 @@ def allowed_version(title, duration, config):
 def candidate(entry, config=None):
     config = config or DEFAULT_SETTINGS
     title, artist = entry['title'], entry['artist']
-    if not allowed_version(title, entry['duration'], config):
+    if not allowed_style(entry, config) or not allowed_version(title, entry['duration'], config):
         return None
     topic = artist.casefold().endswith(' - topic')
     official = bool(re.search(r'\bofficial (?:audio|music video)\b', title, re.I))
@@ -149,14 +181,14 @@ def seeds_for(db, config=None):
                  'recent': "t.last_played IS NOT NULL AND t.last_played>=?"}[config['seeds']]
     args = (time.time() - 30 * 86400,) if config['seeds'] == 'recent' else ()
     rows = db.execute(f"""
-        SELECT t.title,t.artist,t.genre,t.liked,t.plays,t.last_played FROM tracks AS t
+        SELECT t.title,t.artist,t.genre,t.album,t.liked,t.plays,t.last_played FROM tracks AS t
         LEFT JOIN daily_discovery AS d ON t.id=d.track_id
         WHERE trim(t.artist) NOT IN ('', 'Unknown artist', 'YouTube')
           AND (d.track_id IS NULL OR t.liked=1 OR t.plays>0) AND ({condition})
         ORDER BY t.liked DESC, t.last_played DESC, t.plays DESC, t.created DESC LIMIT 200
     """, args)
     blocked = {r[0] for r in db.execute("SELECT value FROM discovery_feedback WHERE kind='artist'")}
-    return [row for row in rows if key(artist_name(row['artist'])) not in blocked]
+    return [row for row in rows if key(artist_name(row['artist'])) not in blocked and allowed_style(row, config)]
 
 
 def discovery_queries(seeds, blocked_artists, rng, config=None):
@@ -164,13 +196,16 @@ def discovery_queries(seeds, blocked_artists, rng, config=None):
     by_artist = {}
     for seed in seeds:
         name = artist_name(seed['artist'])
-        if key(name) and key(name) not in blocked_artists:
+        if key(name) and key(name) not in blocked_artists and allowed_style(seed, config):
             by_artist.setdefault(key(name), (name, seed))
     choices = sorted(by_artist.values(), key=lambda pair: rng.random() ** (
         1 / (1 + 3 * pair[1]['liked'] + math.log1p(max(0, pair[1]['plays'])))
     ), reverse=True)[:3]
-    focuses = [part.strip() for part in config['focus'].split(',') if part.strip()]
-    queries = []
+    focuses = style_focuses(config)
+    # Reserve a query for every selected style before the nine-query budget.
+    # Previously the fourth style could disappear behind six artist queries.
+    queries = [(f"{focus} music official audio", '', True, f"Your style guidance: {focus}.")
+               for focus in focuses] if config['mode'] != 'familiar' else []
     for index, (artist, seed) in enumerate(choices):
         focus = focuses[index % len(focuses)] if focuses else seed['genre']
         if config['mode'] != 'familiar':
@@ -180,9 +215,10 @@ def discovery_queries(seeds, blocked_artists, rng, config=None):
         if config['mode'] != 'adventurous':
             queries.append((f"{artist} {focus} official audio", artist, False,
                             f"More from {artist}" + (f" with {focus} guidance." if focus else '.')))
-    if config['mode'] != 'familiar':
-        for focus in focuses:
-            queries.append((f"{focus} music official audio", '', True, f"Your style guidance: {focus}."))
+    if config['exclude_anime']:
+        # Both importers cap search text at 160 characters; retain exclusions.
+        queries = [(query[:135] + ' -anime -anisong -anison', artist, explore, reason)
+                   for query, artist, explore, reason in queries]
     return queries[:9]
 
 
@@ -210,7 +246,7 @@ def run(store, day, manual=False, context=None):
         seeds = seeds_for(db, config)
         if manual:
             selected = db.execute("""
-                SELECT t.title,t.artist,t.genre,t.liked,t.plays FROM tracks t
+                SELECT t.title,t.artist,t.genre,t.album,t.liked,t.plays FROM tracks t
                 JOIN preferences p ON p.value=t.id WHERE p.key='discovery_seed'
             """).fetchone()
             if selected is not None:
@@ -285,7 +321,8 @@ def run(store, day, manual=False, context=None):
                 metadata['title'] = title
             if key(metadata['artist']) == key(entry['artist']):
                 metadata['artist'] = performer
-            if not mode_accepts(metadata['artist']) or not allowed_version(metadata['title'], metadata['duration'], config):
+            if (not mode_accepts(metadata['artist']) or not allowed_style(metadata, config)
+                    or not allowed_version(metadata['title'], metadata['duration'], config)):
                 continue
             if store.add_track(path, metadata, discovery_day=day, manual=manual,
                                discovery_context=context, discovery_reason=reason):

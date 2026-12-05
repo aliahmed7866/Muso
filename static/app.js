@@ -545,6 +545,7 @@ function matchingPlaylists(query) {
 }
 
 const discoveryModes = {familiar:'Familiar artists', balanced:'Balanced', adventurous:'New artists'};
+const discoveryTopGenres = ['Bedroom Pop', 'Art Pop', 'Desi Pop', 'Soft Rock'];
 
 async function discoverySettings() {
   const latest = await api('discovery');
@@ -564,11 +565,38 @@ async function discoverySettings() {
   select('seeds', 'Starting point', [['library','My library'], ['liked','Liked songs'], ['recent','Played in the last 30 days']],
     'Likes and listening help choose starting songs. New finds influence future searches after you play or like them.');
   const focusLabel = node('label', 'Genre or style guidance');
-  const focus = node('input'); focus.type = 'text'; focus.maxLength = 100;
+  const focus = node('input'); focus.type = 'text'; focus.maxLength = 150;
   focus.setAttribute('aria-label', 'Genre or style guidance'); focus.placeholder = 'e.g. indie soul, Urdu pop, jazz';
   focus.value = original.focus; fields.focus = focus;
-  focusLabel.append(focus, node('small', 'Up to three styles, separated by commas. Guides search terms; genre matches are not guaranteed. Works without a library in Balanced or New artists.', 'muted'));
+  focusLabel.append(focus, node('small', 'Up to six styles, separated by commas. Guides search terms; genre matches are not guaranteed. Works without a library in Balanced or New artists.', 'muted'));
   edit.append(focusLabel);
+  const genres = node('div', undefined, 'discovery-genres');
+  genres.setAttribute('role', 'group'); genres.setAttribute('aria-label', 'Your top genres');
+  const selectedGenres = () => focus.value.split(',').map(value => value.trim()).filter(Boolean);
+  function updateGenres() {
+    const selected = selectedGenres().map(normaliseSearch);
+    for (const chip of genres.querySelectorAll('button')) {
+      const pressed = selected.includes(normaliseSearch(chip.textContent));
+      chip.setAttribute('aria-pressed', pressed); chip.classList.toggle('primary', pressed);
+    }
+  }
+  for (const genre of discoveryTopGenres) {
+    genres.append(button(genre, () => {
+      const selected = selectedGenres();
+      const exists = selected.some(value => normaliseSearch(value) === normaliseSearch(genre));
+      if (!exists && selected.length >= 6) { toast('Choose up to six styles. Remove one first.'); return; }
+      const next = exists ? selected.filter(value => normaliseSearch(value) !== normaliseSearch(genre)) : [...selected, genre];
+      if (next.join(', ').length > 150) { toast('Keep style guidance within 150 characters.'); return; }
+      focus.value = next.join(', '); updateGenres();
+    }));
+  }
+  focus.addEventListener('input', updateGenres); updateGenres();
+  edit.append(genres);
+  const animeLabel = node('label', undefined, 'discovery-check'), anime = node('input');
+  anime.type = 'checkbox'; anime.checked = original.exclude_anime !== false;
+  anime.setAttribute('aria-label', 'Exclude Anime from discovery'); fields.exclude_anime = anime;
+  animeLabel.append(anime, node('span', 'Exclude Anime from discovery'));
+  edit.append(animeLabel, node('small', 'Skips Anime and Anisong labels in starting songs and results. Unlabelled tracks may slip through. Manual search, imports and saved music stay available.', 'muted'));
   const limits = Array.from({length:10}, (_, i) => [String(i + 1), String(i + 1) + (i ? ' songs' : ' song')]);
   select('batch_size', 'Songs per manual batch', limits, 'Discover Now saves up to this many songs. You can stop a batch at any time.');
   select('daily_limit', 'Automatic daily ceiling', limits, 'Automatic additions stop when today’s total reaches this number. Manual batches can add more.');
@@ -628,6 +656,7 @@ function discoveryHelp() {
   content.append(node('p', 'A little familiarity, a little exploration. Research suggests that the right balance varies with your goals and mood, so you choose the direction.'),
     node('p', 'Muso builds YouTube searches from artist names, song titles, genre tags and your style guidance. Likes and play counts help choose seeds; artist variety helps rank the results. It checks saved sources, matching recordings and your exclusions before saving audio.'),
     node('p', 'This is a lightweight metadata search, with no audio mood analysis or paid recommendation service. Results depend on source availability and labels. “New artists” means new to this library, not necessarily new to you.'),
+    node('p', 'Your top-genre shortcuts are Bedroom Pop, Art Pop, Desi Pop and Soft Rock. Each selected style gets its own search in Balanced or New artists. The Anime filter checks titles, genres and albums; it does not exclude Japanese music as a whole. It cannot recognise an anime connection when the source has no label.'),
     node('p', 'Automatic discovery requires internet and runs while Muso’s process is alive. It can use mobile data and storage. Android may stop it in the background; this is not an exact-time daily alarm. Use Discover Now when you want a batch immediately. Stopping a batch prevents further saves; a source request already in progress may finish.'),
     node('p', 'A song’s options show why it was found and let you exclude its song or artist. Restore exclusions from Discover. Settings and exclusions stay on this device; portable backups continue to carry music, playlists, likes and listening history.'),
     node('strong', 'Research behind the controls'));
@@ -706,7 +735,7 @@ function renderView() {
     });
     function updateDaily() {
       const config = daily.settings || {};
-      direction.textContent = `${discoveryModes[config.mode] || 'Balanced'} · Up to ${daily.batch_size || 5} per batch` + (config.focus ? ` · ${config.focus}` : '');
+      direction.textContent = `${discoveryModes[config.mode] || 'Balanced'} · Up to ${daily.batch_size || 5} per batch` + (config.focus ? ` · ${config.focus}` : '') + (config.exclude_anime ? ' · Anime excluded' : '');
       status.textContent = daily.enabled
         ? `${daily.added} saved today. ${daily.added >= daily.limit ? 'Automatic discovery is complete for today.' : `Automatic discovery runs until ${daily.limit} are saved.`}`
         : 'Automatic additions are paused.';
