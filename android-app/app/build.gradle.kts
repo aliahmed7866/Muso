@@ -20,8 +20,8 @@ android {
         applicationId = if (personalBuild) "app.muso.player.personal" else "app.muso.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "10.0.1"
+        versionCode = 14
+        versionName = "10.1.0"
         manifestPlaceholders["musoAppLabel"] = "Muso"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

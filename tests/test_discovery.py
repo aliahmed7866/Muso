@@ -73,7 +73,8 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(restarted['settings']['focus'], 'jazz, soul')
         self.assertEqual(restarted['batch_size'], 2)
         for invalid in [None, [], {'daily_limit': 0}, {'batch_size': True}, {'allow_live': 1},
-                        {'mode': 'anything'}, {'seeds': 'anything'}, {'focus': 'a,b,c,d'}, {'focus': 4}, {'paid': True}]:
+                        {'mode': 'anything'}, {'seeds': 'anything'}, {'focus': 'a,b,c,d,e,f,g'}, {'focus': 4},
+                        {'exclude_anime': 1}, {'paid': True}]:
             response = self.client.patch('/api/discovery', json={'enabled': True, 'settings': invalid}, headers=self.headers)
             self.assertEqual(response.status_code, 400, invalid)
             self.assertFalse(self.status()['enabled'])
@@ -85,7 +86,7 @@ class DiscoveryTests(unittest.TestCase):
             self.assertEqual([row['artist'] for row in discovery.seeds_for(db, {**discovery.DEFAULT_SETTINGS, 'seeds': 'liked'})], ['Seed Artist'])
             self.assertEqual([row['artist'] for row in discovery.seeds_for(db, {**discovery.DEFAULT_SETTINGS, 'seeds': 'recent'})], ['Seed Artist'])
             db.execute('UPDATE tracks SET liked=0,last_played=NULL')
-        self.change(seeds='liked')
+        self.change(seeds='liked', focus='')
         self.assertEqual(self.client.post('/api/discovery/run', json={}, headers=self.headers).status_code, 409)
         self.change(focus='Indian classical', long_tracks=True)
         self.start()
@@ -231,6 +232,88 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(rebuilt.get('/api/discovery').json['manual']['added'], 2)
         self.assertEqual(rebuilt.get('/api/discovery/feedback').json['items'][0]['label'], 'Seed Artist')
         self.assertEqual(len(rebuilt.get('/api/library').json['tracks']), 2)
+
+    def test_top_genres_survive_query_budget_and_support_empty_library(self):
+        config = self.status()['settings']
+        self.assertEqual(discovery.style_focuses(config), list(discovery.TOP_GENRES))
+        with self.store.db() as db:
+            seeds = discovery.seeds_for(db)
+        seeds.append({'title': 'Third song', 'artist': 'Third Artist', 'genre': '', 'liked': 0, 'plays': 1})
+        queries = discovery.discovery_queries(seeds, set(), random.Random(1), config)
+        self.assertLessEqual(len(queries), 9)
+        for genre in discovery.TOP_GENRES:
+            self.assertTrue(any(query.startswith(genre + ' music official audio') for query, *_ in queries))
+        self.assertTrue(all('-anime' in query for query, *_ in queries))
+        with self.store.db() as db:
+            db.execute('DELETE FROM tracks')
+        self.start()
+        self.assertEqual(self.process([self.entry()]), 1)
+
+    def test_old_empty_guidance_upgrades_but_custom_and_cleared_guidance_survive(self):
+        for old_focus in ('', 'Urdu pop, jazz'):
+            with self.store.db() as db:
+                db.execute("INSERT OR REPLACE INTO preferences VALUES ('discovery_settings',?)",
+                           (json.dumps({'focus': old_focus, 'mode': 'adventurous'}),))
+            config = self.status()['settings']
+            self.assertEqual(config['focus'], old_focus or ', '.join(discovery.TOP_GENRES))
+            self.assertTrue(config['exclude_anime'])
+            self.assertEqual(config['mode'], 'adventurous')
+        self.change(focus='', exclude_anime=False)
+        config = create_app(self.tmp.name).test_client().get('/api/discovery').json['settings']
+        self.assertEqual(config['focus'], '')
+        self.assertFalse(config['exclude_anime'])
+
+    def test_anime_labels_filter_seeds_candidates_and_can_be_disabled(self):
+        for field, value in [('title', 'Song (Anime Opening)'), ('genre', 'Anisong'),
+                             ('album', 'Anison collection'), ('genre', 'アニメ'), ('title', 'Song (Ani-song)')]:
+            with self.subTest(field=field):
+                entry = {**self.entry(), field: value}
+                self.assertIsNone(discovery.candidate(entry))
+                self.assertIsNotNone(discovery.candidate(entry, {**discovery.DEFAULT_SETTINGS, 'exclude_anime': False}))
+        # No blanket language, performer, soundtrack, or substring blocking.
+        for title in ['Japanese pop', 'Animated dreams', 'Film soundtrack', 'Desi Pop song']:
+            self.assertIsNotNone(discovery.candidate(self.entry(title=title)))
+        with self.store.db() as db:
+            db.execute("UPDATE tracks SET genre='Anime' WHERE id=?", (self.seed,))
+            self.assertEqual([row['artist'] for row in discovery.seeds_for(db)], ['Other Artist'])
+        response = self.client.post('/api/discovery/run', json={'seed_id': self.seed}, headers=self.headers)
+        self.assertEqual(response.status_code, 409)
+        self.change(exclude_anime=False)
+        self.start(seed_id=self.seed)
+
+    def test_anime_metadata_discovered_after_search_is_not_saved(self):
+        self.start()
+        entry = self.entry()
+        original_download = self.download(entry)
+        def tagged_download(url, folder):
+            path, metadata = original_download(url, folder)
+            return path, {**metadata, 'genre': 'Anime'}
+        with patch('importer.search', return_value=[entry]), patch('importer.download', side_effect=tagged_download):
+            self.store.process_discovery_request(self.day)
+        self.assertEqual(self.status()['manual']['added'], 0)
+        self.assertEqual(list(self.store.temp.iterdir()), [])
+        # The final commit gate enforces the filter as well.
+        path = self.store.temp / 'anime.m4a'
+        path.write_bytes(b'anime')
+        self.start()
+        with self.store.db() as db:
+            db.execute("UPDATE discovery_requests SET status='running'")
+        self.assertIsNone(self.store.add_track(path, {'title': 'Anime song', 'artist': 'New', 'duration': 180},
+                                              discovery_day=self.day, manual=True))
+        # Explicit manual imports remain available.
+        self.assertIsNotNone(self.store.add_track(path, {'title': 'Anime song', 'artist': 'New', 'duration': 180}))
+
+    def test_exclusion_changes_during_download_and_style_deduplication(self):
+        self.change(exclude_anime=False, focus='bedroom pop, Bedroom Pop, Desi Pop, Art Pop, Soft Rock')
+        self.assertEqual(self.status()['settings']['focus'], 'bedroom pop, Desi Pop, Art Pop, Soft Rock')
+        self.start()
+        self.process([self.entry(title='Anime song')], lambda: self.change(exclude_anime=True))
+        self.assertEqual(self.status()['manual']['status'], 'cancelled')
+        self.assertEqual(self.status()['manual']['added'], 0)
+        with self.store.db() as db:
+            db.execute('DELETE FROM tracks')
+        self.change(focus='Anime, Anisong')
+        self.assertEqual(self.client.post('/api/discovery/run', json={}, headers=self.headers).status_code, 409)
 
 
 if __name__ == '__main__':

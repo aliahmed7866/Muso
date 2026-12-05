@@ -173,7 +173,7 @@ class Store:
                 return None if discovery_day else existing['id']
             if discovery_day:
                 title, artist = metadata['title'], metadata['artist']
-                if discovery.is_blocked(db, title, artist):
+                if discovery.is_blocked(db, title, artist) or not discovery.allowed_style(metadata, status['settings']):
                     return None
             track_id = uuid.uuid4().hex
             filename = track_id + path.suffix.lower()
@@ -481,8 +481,10 @@ def create_app(data_dir=None):
                     abort(409, 'Add the artist to this song before using it for discovery.')
                 if discovery.is_blocked(db, '', seed['artist']):
                     abort(409, 'This artist is excluded from discovery.')
+                if not discovery.allowed_style(seed, status['settings']):
+                    abort(409, 'This song has an Anime label. Change the Anime filter in Discovery settings to use it.')
             elif not discovery.seeds_for(db, status['settings']):
-                if not status['settings']['focus'] or status['settings']['mode'] == 'familiar':
+                if not discovery.style_focuses(status['settings']) or status['settings']['mode'] == 'familiar':
                     abort(409, 'No eligible starting songs. Change the starting point or add genre guidance in Discovery settings.')
             db.execute("INSERT OR REPLACE INTO preferences VALUES ('discovery_seed',?)", (seed_id or '',))
             db.execute("INSERT OR REPLACE INTO discovery_requests VALUES (1,'queued',0,'')")

@@ -235,6 +235,16 @@ async function until(predicate) {
     assert.equal(state.sleepUntil,0);
     await click('Discover'); await click('Discovery settings');
     await until(()=>d.querySelector('[aria-label="Discovery direction"]'));
+    const genreInput = d.querySelector('[aria-label="Genre or style guidance"]');
+    assert.equal(genreInput.value, 'Bedroom Pop, Art Pop, Desi Pop, Soft Rock');
+    assert.equal(d.querySelectorAll('.discovery-genres [aria-pressed="true"]').length, 4);
+    assert.equal(d.querySelector('[aria-label="Exclude Anime from discovery"]').checked, true);
+    await click('Art Pop');
+    assert.equal(genreInput.value, 'Bedroom Pop, Desi Pop, Soft Rock');
+    assert.equal(d.getElementById('dialog').open, true, 'Genre chips do not submit the form');
+    await click('Art Pop');
+    assert.equal(d.querySelectorAll('.discovery-genres [aria-pressed="true"]').length, 4);
+    d.querySelector('[aria-label="Exclude Anime from discovery"]').checked = false;
     const choose=(name,value)=>{d.querySelector(`[aria-label="${name}"]`).value=value;};
     choose('Discovery direction','adventurous'); choose('Starting point','liked');
     choose('Genre or style guidance','Urdu pop, indie soul'); choose('Songs per manual batch','3');
@@ -249,6 +259,8 @@ async function until(predicate) {
     assert.equal(d.querySelector('[aria-label="Songs per manual batch"]').value,'3');
     assert.equal(d.querySelector('[aria-label="Genre or style guidance"]').value,'Urdu pop, indie soul');
     assert.equal(d.querySelector('[aria-label="Include live and session recordings"]').checked,false);
+    assert.equal(d.querySelector('[aria-label="Exclude Anime from discovery"]').checked,false);
+    assert.equal(d.querySelectorAll('.discovery-genres [aria-pressed="true"]').length,0);
     await click('Close'); await click('Discover Now');
     await until(()=>[...d.querySelectorAll('button')].find(b=>b.textContent==='Stop batch')?.hidden===false);
     await click('Stop batch');

@@ -21,3 +21,9 @@ Settings and cancellation are serialized with track commits. Revision and reques
 ## Validation
 
 Python regression coverage exercises settings persistence/validation, seed modes, short/long recordings, edition filters, exclusions, old schema initialization, source reuse, automatic/manual budgets, explanation output, late cancellation and settings races. Native-bridge DOM and responsive Chromium tests cover save/reopen, unsaved changes, cancellation, restoring exclusions, help links and narrow layouts. Android instrumentation verifies settings across Activity recreation and two hit-tested song rows above the real IME. Existing native playback/recovery, import and legacy backup tests remain required.
+
+## 10.1 preference update
+
+The requested four-style profile is Bedroom Pop, Art Pop, Desi Pop and Soft Rock, with Anime excluded. No listening percentages or inferred artist preferences are assigned from the genre ranking. Style guidance accepts six deduplicated entries within 150 characters. Each style gets a query before artist queries consume the nine-query budget. Source searches retain negative anime terms within their 160-character limit, but local metadata checks remain authoritative.
+
+The Anime filter is based only on explicit title/genre/album labels, including Anisong, Anison and Japanese labels. It applies to seed selection, explicit discovery seeds, candidates, downloaded metadata and the final serialized save. Manual imports and direct search are unaffected. Settings revisions discard in-flight work when the filter changes. Prior custom styles survive; a prior empty default upgrades once while a new explicitly cleared field stays empty.
