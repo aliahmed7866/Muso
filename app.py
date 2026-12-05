@@ -239,8 +239,11 @@ class Store:
         revisions = dict(db.execute("SELECT key,value FROM preferences WHERE key IN ('discovery_revision','discovery_token')"))
         added = db.execute('SELECT count(*) FROM daily_discovery WHERE day=?', (date.today().isoformat(),)).fetchone()[0]
         manual = db.execute('SELECT status,added,message FROM discovery_requests WHERE id=1').fetchone()
+        seed = db.execute("""SELECT t.id,t.title,t.artist FROM tracks t
+                             JOIN preferences p ON p.value=t.id WHERE p.key='discovery_seed'""").fetchone()
         return dict(enabled=not setting or setting[0] == '1', added=added, limit=config['daily_limit'],
                     settings=config, batch_size=config['batch_size'],
+                    seed=dict(seed) if seed else None,
                     revision=revisions.get('discovery_revision', ''), token=revisions.get('discovery_token', ''),
                     manual=dict(manual) if manual else dict(status='idle', added=0, message=''))
 
@@ -422,11 +425,16 @@ def create_app(data_dir=None):
         if kind not in ('song', 'artist'):
             abort(400, 'Choose song or artist.')
         with store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
             track = track_exists(db, track_id)
             value = discovery.feedback_key(kind, track['title'], track['artist'])
-            db.execute('INSERT OR IGNORE INTO discovery_feedback VALUES (?,?)', (kind, value))
+            changed = db.execute('INSERT OR IGNORE INTO discovery_feedback VALUES (?,?)', (kind, value)).rowcount
             label = discovery.artist_name(track['artist']) if kind == 'artist' else track['title'] + ' · ' + track['artist']
             db.execute('INSERT OR REPLACE INTO discovery_labels VALUES (?,?,?)', (kind, value, label))
+            if changed:
+                store.stop_discovery(db, 'Exclusions changed. Start a new batch to use them.')
+                db.execute("INSERT OR REPLACE INTO preferences VALUES ('discovery_revision',?)", (uuid.uuid4().hex,))
+        store.discovery_changed.set()
         return jsonify(ok=True)
 
     @app.get('/api/discovery/feedback')
@@ -467,20 +475,24 @@ def create_app(data_dir=None):
     @app.post('/api/discovery/run')
     def request_discovery():
         data = body() if request.is_json else {}
+        seed_id = data.get('seed_id')
+        if seed_id is not None and (not isinstance(seed_id, str) or not seed_id):
+            abort(400, 'Choose a valid song.')
         with store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             status = store.discovery_status(db)
             if status['manual']['status'] in ('queued', 'running'):
+                requested_seed = seed_id or ''
+                active_seed = (status['seed'] or {}).get('id', '')
+                if requested_seed != active_seed:
+                    abort(409, 'Another discovery batch is running. Stop it in Discover before choosing a different starting point.')
                 return jsonify(status), 202
-            seed_id = data.get('seed_id')
             if seed_id is not None:
-                if not isinstance(seed_id, str):
-                    abort(400, 'Choose a valid song.')
                 seed = track_exists(db, seed_id)
                 if not discovery.artist_name(seed['artist']) or seed['artist'] in ('Unknown artist', 'YouTube'):
                     abort(409, 'Add the artist to this song before using it for discovery.')
-                if discovery.is_blocked(db, '', seed['artist']):
-                    abort(409, 'This artist is excluded from discovery.')
+                if discovery.is_blocked(db, seed['title'], seed['artist']):
+                    abort(409, 'This song or artist is excluded from discovery. Restore it in Exclusions to use it.')
                 if not discovery.allowed_style(seed, status['settings']):
                     abort(409, 'This song has an Anime label. Change the Anime filter in Discovery settings to use it.')
             elif not discovery.seeds_for(db, status['settings']):
@@ -601,8 +613,11 @@ def create_app(data_dir=None):
     @app.delete('/api/tracks/<track_id>')
     def delete_track(track_id):
         with store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
             row = track_exists(db, track_id)
             db.execute('DELETE FROM tracks WHERE id=?', (track_id,))
+            if db.execute("SELECT 1 FROM preferences WHERE key='discovery_seed' AND value=?", (track_id,)).fetchone():
+                store.stop_discovery(db, 'The starting song was removed. Start another discovery batch.')
         (store.media / row['filename']).unlink(missing_ok=True)
         return jsonify(ok=True)
 

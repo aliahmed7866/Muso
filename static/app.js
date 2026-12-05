@@ -26,7 +26,7 @@ const playbackKey = 'muso.playback.v1';
 const sleepKey = 'muso.sleep.v1';
 const mixKey = 'muso.mix.v1';
 const browsingKey = 'muso.browsing.v1';
-let playlistSort = 'default', browsingTimer, dismissGuard = null;
+let playlistSort = 'default', findsFilter = 'all', browsingTimer, dismissGuard = null;
 let playlistPage = {key: '', limit: 60};
 let libraryPage = {key: '', limit: 150};
 const queuePage = {limit: 150};
@@ -190,7 +190,7 @@ function saveBrowsing() {
   if (!libraryReady) return;
   try {
     localStorage.setItem(browsingKey, JSON.stringify({view, filter, sortOrder, activeMix,
-      browseBy, browseGroup, playlistSort, libraryPage, playlistPage, scroll: window.scrollY}));
+      browseBy, browseGroup, playlistSort, findsFilter, libraryPage, playlistPage, scroll: window.scrollY}));
   } catch { /* Browsing still works when storage is unavailable. */ }
 }
 
@@ -209,6 +209,7 @@ function restoreBrowsing() {
     if (['songs', 'artist', 'album', 'genre'].includes(saved.browseBy)) browseBy = saved.browseBy;
     browseGroup = typeof saved.browseGroup === 'string' ? saved.browseGroup.slice(0, 650) : '';
     if (['default', 'name', 'size'].includes(saved.playlistSort)) playlistSort = saved.playlistSort;
+    if (['all', 'unheard', 'liked'].includes(saved.findsFilter)) findsFilter = saved.findsFilter;
     for (const [page, restored, size, maximum] of [[libraryPage, saved.libraryPage, 150, tracks.length], [playlistPage, saved.playlistPage, 60, playlists.length]]) {
       if (typeof restored?.key === 'string' && Number.isInteger(restored.limit)) {
         page.key = restored.key.slice(0, 2000);
@@ -553,22 +554,18 @@ async function discoverySettings() {
   const original = {...latest.settings};
   const edit = node('form', undefined, 'stack discovery-settings');
   const fields = {};
-  function select(name, title, choices, hint) {
+  function select(name, title, choices, hint, parent = edit) {
     const label = node('label', title), input = node('select');
     input.setAttribute('aria-label', title);
     for (const [value, text] of choices) { const option = node('option', text); option.value = value; input.append(option); }
     input.value = original[name]; fields[name] = input;
-    label.append(input); if (hint) label.append(node('small', hint, 'muted')); edit.append(label);
+    label.append(input); if (hint) label.append(node('small', hint, 'muted')); parent.append(label);
   }
-  select('mode', 'Discovery direction', Object.entries(discoveryModes),
-    'Familiar keeps to artists you have. Balanced favours variety. New artists excludes artists already in your library.');
-  select('seeds', 'Starting point', [['library','My library'], ['liked','Liked songs'], ['recent','Played in the last 30 days']],
-    'Likes and listening help choose starting songs. New finds influence future searches after you play or like them.');
   const focusLabel = node('label', 'Genre or style guidance');
   const focus = node('input'); focus.type = 'text'; focus.maxLength = 150;
   focus.setAttribute('aria-label', 'Genre or style guidance'); focus.placeholder = 'e.g. indie soul, Urdu pop, jazz';
   focus.value = original.focus; fields.focus = focus;
-  focusLabel.append(focus, node('small', 'Up to six styles, separated by commas. Guides search terms; genre matches are not guaranteed. Works without a library in Balanced or New artists.', 'muted'));
+  focusLabel.append(focus, node('small', 'Tap a style below, or enter up to six separated by commas. These guide searches; exact genre matches depend on source labels.', 'muted'));
   edit.append(focusLabel);
   const genres = node('div', undefined, 'discovery-genres');
   genres.setAttribute('role', 'group'); genres.setAttribute('aria-label', 'Your top genres');
@@ -596,10 +593,18 @@ async function discoverySettings() {
   anime.type = 'checkbox'; anime.checked = original.exclude_anime !== false;
   anime.setAttribute('aria-label', 'Exclude Anime from discovery'); fields.exclude_anime = anime;
   animeLabel.append(anime, node('span', 'Exclude Anime from discovery'));
-  edit.append(animeLabel, node('small', 'Skips Anime and Anisong labels in starting songs and results. Unlabelled tracks may slip through. Manual search, imports and saved music stay available.', 'muted'));
+  edit.append(animeLabel, node('small', 'Skips Anime and Anisong labels. Unlabelled tracks may slip through. Saved music and manual search stay available.', 'muted'));
+  select('mode', 'Discovery direction', Object.entries(discoveryModes),
+    'Balanced mixes familiar and new artists. Familiar uses saved artists; New artists excludes them.');
+  const advanced = node('details', undefined, 'discovery-advanced');
+  const advancedBody = node('div', undefined, 'stack');
+  advanced.append(node('summary', 'More discovery controls'), advancedBody);
+  edit.append(advanced);
+  select('seeds', 'Starting point', [['library','My library'], ['liked','Liked songs'], ['recent','Played in the last 30 days']],
+    'Likes and listening help choose starting songs. Discover from this song uses your selected song instead.', advancedBody);
   const limits = Array.from({length:10}, (_, i) => [String(i + 1), String(i + 1) + (i ? ' songs' : ' song')]);
-  select('batch_size', 'Songs per manual batch', limits, 'Discover Now saves up to this many songs. You can stop a batch at any time.');
-  select('daily_limit', 'Automatic daily ceiling', limits, 'Automatic additions stop when today’s total reaches this number. Manual batches can add more.');
+  select('batch_size', 'Songs per manual batch', limits, 'Discover Now saves up to this many songs. You can stop a batch at any time.', advancedBody);
+  select('daily_limit', 'Automatic daily ceiling', limits, 'Automatic additions stop when today’s total reaches this number. Manual batches can add more.', advancedBody);
   const versions = node('fieldset', undefined, 'stack discovery-versions');
   versions.append(node('legend', 'Recording choices'));
   for (const [name, title] of [['allow_live','Include live and session recordings'], ['allow_remixes','Include remixes and edits'],
@@ -609,7 +614,7 @@ async function discoverySettings() {
     fields[name] = input; label.append(input, node('span', title)); versions.append(label);
   }
   versions.append(node('small', 'Filters use source titles and duration. Unlabelled versions may slip through. Standard tracks are 30 seconds–9 minutes.', 'muted'));
-  edit.append(versions);
+  advancedBody.append(versions);
   const note = node('p', 'Saving changes stops any current manual batch. Already saved music stays in your library.', 'muted');
   const save = node('button', 'Save discovery settings', 'primary'); save.type = 'submit';
   const actions = node('div', undefined, 'discovery-save'); actions.append(save);
@@ -657,6 +662,7 @@ function discoveryHelp() {
     node('p', 'Muso builds YouTube searches from artist names, song titles, genre tags and your style guidance. Likes and play counts help choose seeds; artist variety helps rank the results. It checks saved sources, matching recordings and your exclusions before saving audio.'),
     node('p', 'This is a lightweight metadata search, with no audio mood analysis or paid recommendation service. Results depend on source availability and labels. “New artists” means new to this library, not necessarily new to you.'),
     node('p', 'Your top-genre shortcuts are Bedroom Pop, Art Pop, Desi Pop and Soft Rock. Each selected style gets its own search in Balanced or New artists. The Anime filter checks titles, genres and albums; it does not exclude Japanese music as a whole. It cannot recognise an anime connection when the source has no label.'),
+    node('p', 'Discover from this song anchors searches to that song, its artist and available genre tags, instead of your general style profile. Your discovery direction and recording filters still apply. Excluded songs and artists cannot seed recommendations. Changing exclusions stops the current batch; already saved music stays.'),
     node('p', 'Automatic discovery requires internet and runs while Muso’s process is alive. It can use mobile data and storage. Android may stop it in the background; this is not an exact-time daily alarm. Use Discover Now when you want a batch immediately. Stopping a batch prevents further saves; a source request already in progress may finish.'),
     node('p', 'A song’s options show why it was found and let you exclude its song or artist. Restore exclusions from Discover. Settings and exclusions stay on this device; portable backups continue to carry music, playlists, likes and listening history.'),
     node('strong', 'Research behind the controls'));
@@ -729,18 +735,33 @@ function renderView() {
       daily = await api('discovery/cancel', 'POST', {}); updateDaily();
     });
     const direction = node('p', '', 'muted');
+    const seedSummary = node('p', '', 'discovery-seed muted');
+    const unheard = button('Play unheard finds', async () => {
+      await refresh();
+      const songs = tracks.filter(track => track.discovered_on && !track.plays);
+      if (!songs.length) return toast('You have played all your finds. Discover a fresh batch when you are ready.');
+      playMix(songs);
+    });
     const toggle = button('', async () => {
       daily = await api('discovery', 'PATCH', {enabled: !daily.enabled});
       updateDaily();
     });
     function updateDaily() {
       const config = daily.settings || {};
-      direction.textContent = `${discoveryModes[config.mode] || 'Balanced'} · Up to ${daily.batch_size || 5} per batch` + (config.focus ? ` · ${config.focus}` : '') + (config.exclude_anime ? ' · Anime excluded' : '');
+      const request = daily.manual;
+      const fromSong = daily.seed && ['queued', 'running'].includes(request?.status);
+      direction.textContent = `${discoveryModes[config.mode] || 'Balanced'} · Up to ${daily.batch_size || 5} per batch`
+        + (fromSong ? ' · Song-based discovery' : config.focus ? ` · ${config.focus}` : '') + (config.exclude_anime ? ' · Anime excluded' : '');
+      const unheardCount = tracks.filter(track => track.discovered_on && !track.plays).length;
+      unheard.hidden = !unheardCount;
+      unheard.textContent = `Play unheard finds · ${unheardCount}`;
+      unheard.setAttribute('aria-label', 'Play unheard finds');
+      seedSummary.hidden = !daily.seed;
+      seedSummary.textContent = daily.seed ? `${fromSong ? 'Starting with' : 'Last song-based batch'}: ${daily.seed.title} · ${daily.seed.artist}` : '';
       status.textContent = daily.enabled
         ? `${daily.added} saved today. ${daily.added >= daily.limit ? 'Automatic discovery is complete for today.' : `Automatic discovery runs until ${daily.limit} are saved.`}`
         : 'Automatic additions are paused.';
       toggle.textContent = daily.enabled ? 'Pause daily discovery' : 'Enable daily discovery';
-      const request = daily.manual;
       run.disabled = ['queued', 'running'].includes(request?.status);
       stop.hidden = !run.disabled;
       if (run.disabled) {
@@ -753,10 +774,10 @@ function renderView() {
     }
     if (daily) {
       const actions = node('div', undefined, 'actions');
-      actions.append(run, stop, button('View Daily Finds', () => navigate('finds')), toggle);
+      actions.append(run, stop, unheard, button('View Daily Finds', () => navigate('finds')), toggle);
       const configure = node('div', undefined, 'actions');
       configure.append(button('Discovery settings', discoverySettings), button('Exclusions', discoveryExclusions), button('How it works', discoveryHelp, 'quiet'));
-      controls.append(node('strong', 'Your discovery'), direction, status, actions, runStatus, configure);
+      controls.append(node('strong', 'Your discovery'), direction, seedSummary, status, actions, runStatus, configure);
       updateDaily();
       updateDailyControls = updateDaily;
       $('body').append(controls);
@@ -770,11 +791,21 @@ function renderView() {
   }
   const collection = playlist ? playlist.tracks.map(trackById).filter(Boolean) : (view === 'library' ? mixTracks(activeMix) : tracks).filter(track => {
     if (view === 'liked') return track.liked;
-    if (view === 'finds') return track.discovered_on;
+    if (view === 'finds') return track.discovered_on && (findsFilter === 'all'
+      || (findsFilter === 'unheard' ? !track.plays : track.liked));
     return true;
   });
   $('summary').textContent = collection.length + (collection.length === 1 ? ' song saved on this device' : ' songs saved on this device');
   const toolbar = node('div', undefined, 'toolbar');
+  if (view === 'finds') {
+    const findChoice = node('select'); findChoice.setAttribute('aria-label', 'Filter Daily Finds');
+    for (const [value, text] of [['all','All finds'], ['unheard','Not played yet'], ['liked','Liked finds']]) {
+      const option = node('option', text); option.value = value; findChoice.append(option);
+    }
+    findChoice.value = findsFilter;
+    findChoice.onchange = () => { findsFilter = findChoice.value; selected.clear(); render(); };
+    toolbar.append(findChoice);
+  }
   let groupFilter = null;
   if (view === 'library') {
     const shelfTitle = node('div', undefined, 'section-heading mix-heading');
@@ -966,7 +997,7 @@ function renderView() {
   function renderList() {
     clearSearch.hidden = !filter;
     document.body.classList.toggle('is-filtering', !!filter.trim());
-    const pageKey = JSON.stringify([view, filter, sortOrder, activeMix, browseBy, browseGroup]);
+    const pageKey = JSON.stringify([view, filter, sortOrder, activeMix, browseBy, browseGroup, findsFilter]);
     if (libraryPage.key !== pageKey) libraryPage = {key: pageKey, limit: 150};
     const words = normaliseSearch(filter).trim().split(/\s+/);
     shown = collection.filter(track => {
@@ -989,10 +1020,17 @@ function renderView() {
       if (filter || activeMix || groupFilter) empty.append(node('p', filter.trim() ? 'Try another song or artist.' : 'Try another mix or change your filters.'));
       else if (view === 'liked') empty.append(node('p', 'Tap the heart beside any song to keep your favourites here.'), button('Browse your library', () => navigate('library')));
       else if (playlist) empty.append(node('p', 'Add saved songs from their options menu or select several in your library.'), button('Browse your library', () => navigate('library')));
-      else if (view === 'finds') empty.append(node('p', 'Songs saved by Daily Discovery will appear here.'), button('Back to Discover', () => navigate('discover')));
+      else if (view === 'finds') {
+        empty.firstChild.textContent = findsFilter === 'unheard' ? 'All caught up' : findsFilter === 'liked' ? 'No liked finds yet' : 'No finds yet';
+        empty.append(node('p', findsFilter === 'unheard' ? 'New discoveries will appear here until you play them.'
+          : findsFilter === 'liked' ? 'Like a discovery to keep it in this view.' : 'Songs saved by discovery will appear here.'));
+        if (findsFilter !== 'all') empty.append(button('Show all finds', () => { findsFilter = 'all'; render(); }));
+        empty.append(button('Back to Discover', () => navigate('discover')));
+      }
       else empty.append(node('p', 'Add a link or import audio from your phone.'), button('Add music', addMusic, 'primary'));
       if (filter || activeMix || groupFilter) empty.append(button('Reset filters', () => {
         filter = activeMix = browseGroup = '';
+        if (view === 'finds') findsFilter = 'all';
         render();
       }));
       if (filter.trim()) empty.append(button('Search online', () => {

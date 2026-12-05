@@ -140,3 +140,12 @@ Discovery starts with Bedroom Pop, Art Pop, Desi Pop and Soft Rock. In **Discove
 **Exclude Anime from discovery** starts enabled. Explicit Anime, Anisong, Anison and Japanese anime labels are checked on starting songs, search candidates and downloaded title/genre/album metadata, then rechecked before saving. Unlabelled connections can still pass. Japanese pop, non-anime soundtracks and artists who also perform anime songs are not categorically excluded. Manual search/import and saved songs remain available. The filter is reversible in settings.
 
 Existing custom style guidance is preserved. The previous empty default adopts the four styles on upgrade; clearing it and saving in 10.1 stays cleared after restart. Existing recording choices, batch limits and discovery on/off state are preserved. No Spotify connection is required.
+
+## 10.2.0 discovery refinement
+
+- **Discover from this song** now anchors every query to the selected song/artist and available genre tags. General style searches are omitted for that batch, while recording choices, Anime exclusion and discovery direction still apply. Discover shows the starting song. An active batch cannot silently ignore a different requested starting point; stop it before switching.
+- Excluded songs no longer seed recommendations. New song/artist exclusions stop in-flight discovery before further saves and apply to the next batch. Removing a starting song also stops its batch. Existing saved music stays available unless explicitly deleted.
+- **Play unheard finds** starts saved discoveries you have not played. In **Daily Finds**, switch between **All finds**, **Not played yet** and **Liked finds**. The selection survives navigation and app reopening; the app offers a clear return to all finds when a filtered view is empty. These use recorded play counts, not an audio-completion estimate.
+- Discovery settings put your genre shortcuts first. **More discovery controls** holds seed selection, batch limits and recording choices, with all previous values preserved. Save stays within reach on small screens.
+
+The four-genre profile and existing personal package/signing identity are preserved. Discovery still uses source search and metadata; source availability and recommendation quality are not guaranteed.

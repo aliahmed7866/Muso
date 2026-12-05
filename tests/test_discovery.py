@@ -315,6 +315,69 @@ class DiscoveryTests(unittest.TestCase):
         self.change(focus='Anime, Anisong')
         self.assertEqual(self.client.post('/api/discovery/run', json={}, headers=self.headers).status_code, 409)
 
+    def test_song_discovery_uses_selected_song_instead_of_general_genres(self):
+        self.change(batch_size=1, focus='Bedroom Pop, Desi Pop')
+        with self.store.db() as db:
+            db.execute("UPDATE tracks SET genre='Jazz' WHERE id=?", (self.seed,))
+        status = self.start(seed_id=self.seed)
+        self.assertEqual(status['seed']['id'], self.seed)
+        entry = self.entry()
+        with patch('importer.search', return_value=[entry]) as search, patch('importer.download', side_effect=self.download(entry)):
+            self.store.process_discovery_request(self.day)
+        queries = [call.args[0] for call in search.call_args_list]
+        self.assertTrue(queries)
+        self.assertTrue(all('Seed Artist' in query for query in queries))
+        self.assertTrue(any('Seed song' in query for query in queries))
+        self.assertFalse(any('Bedroom Pop' in query or 'Desi Pop' in query for query in queries))
+        track = next(t for t in self.client.get('/api/library').json['tracks'] if t['source'] == 'youtube')
+        self.assertIn('Based on Seed song by Seed Artist.', track['discovery_reason'])
+        self.assertEqual(self.status()['settings']['focus'], 'Bedroom Pop, Desi Pop')
+
+    def test_song_exclusion_removes_its_influence_and_stops_inflight_batch(self):
+        self.start(seed_id=self.seed)
+        def exclude():
+            self.client.post('/api/tracks/' + self.seed + '/discovery-feedback', json={'kind': 'song'}, headers=self.headers)
+        self.process([self.entry()], exclude)
+        self.assertEqual(self.status()['manual']['status'], 'cancelled')
+        self.assertEqual(self.status()['manual']['added'], 0)
+        with self.store.db() as db:
+            self.assertEqual([row['title'] for row in discovery.seeds_for(db)], ['Other song'])
+        self.assertEqual(self.client.post('/api/discovery/run', json={'seed_id': self.seed}, headers=self.headers).status_code, 409)
+        excluded = self.client.get('/api/discovery/feedback').json['items'][0]
+        self.client.delete('/api/discovery/feedback', json=excluded, headers=self.headers)
+        self.start(seed_id=self.seed)
+
+    def test_active_batch_cannot_silently_ignore_different_requested_seed(self):
+        first = self.start(seed_id=self.seed)
+        repeated = self.start(seed_id=self.seed)
+        self.assertEqual(first['token'], repeated['token'])
+        for data in ({}, {'seed_id': self.other}):
+            response = self.client.post('/api/discovery/run', json=data, headers=self.headers)
+            self.assertEqual(response.status_code, 409)
+            self.assertIn('Another discovery batch', response.json['error'])
+        self.assertEqual(self.status()['seed']['id'], self.seed)
+        self.client.post('/api/discovery/cancel', headers=self.headers)
+        self.assertIsNone(self.start()['seed'])
+
+    def test_deleting_starting_song_cancels_inflight_save_without_losing_other_music(self):
+        self.start(seed_id=self.seed)
+        self.process([self.entry()], lambda: self.client.delete('/api/tracks/' + self.seed, headers=self.headers))
+        self.assertEqual(self.status()['manual']['status'], 'cancelled')
+        self.assertIn('starting song was removed', self.status()['manual']['message'])
+        self.assertEqual(self.status()['manual']['added'], 0)
+        self.assertEqual([t['id'] for t in self.client.get('/api/library').json['tracks']], [self.other])
+        self.assertEqual(list(self.store.temp.iterdir()), [])
+
+    def test_missing_starting_song_never_falls_back_to_generic_queries(self):
+        self.start(seed_id=self.seed)
+        with self.store.db() as db:
+            db.execute('DELETE FROM tracks WHERE id=?', (self.seed,))
+        with patch('importer.search') as search:
+            self.store.process_discovery_request(self.day)
+        search.assert_not_called()
+        self.assertEqual(self.status()['manual']['status'], 'failed')
+        self.assertIn('starting song was removed', self.status()['manual']['message'])
+
 
 if __name__ == '__main__':
     unittest.main()

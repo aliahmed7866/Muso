@@ -27,3 +27,11 @@ Python regression coverage exercises settings persistence/validation, seed modes
 The requested four-style profile is Bedroom Pop, Art Pop, Desi Pop and Soft Rock, with Anime excluded. No listening percentages or inferred artist preferences are assigned from the genre ranking. Style guidance accepts six deduplicated entries within 150 characters. Each style gets a query before artist queries consume the nine-query budget. Source searches retain negative anime terms within their 160-character limit, but local metadata checks remain authoritative.
 
 The Anime filter is based only on explicit title/genre/album labels, including Anisong, Anison and Japanese labels. It applies to seed selection, explicit discovery seeds, candidates, downloaded metadata and the final serialized save. Manual imports and direct search are unaffected. Settings revisions discard in-flight work when the filter changes. Prior custom styles survive; a prior empty default upgrades once while a new explicitly cleared field stays empty.
+
+## 10.2 refinement and correctness
+
+Song-specific batches now build queries from the selected song and artist, plus its available genre. They do not run independent queries for the user's general style profile. Status includes the seed identity; a conflicting active-batch request returns 409 instead of implying the requested seed was applied. Missing seeds do not fall back to a general batch.
+
+Both song and artist exclusions remove eligible seeds. Feedback updates and deletion of a requested seed are serialized with discovery saves; new exclusions invalidate the context revision and stop the current batch. This prevents a late result based on an excluded seed from being committed after the opt-out. Repeated identical feedback remains idempotent.
+
+The settings sheet places frequently used styles, Anime filtering and direction first, with optional controls inside a native details element. Daily Finds supports all/unplayed/liked subsets, filtered playback and a one-tap unheard queue, using existing play counts. Tests cover subset persistence, refreshed play counts, empty states, native playback order, seed-scoped queries, conflicting starts, opt-out races and seed deletion.

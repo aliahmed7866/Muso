@@ -9,7 +9,7 @@ async function until(predicate) {
   throw new Error('Timed out waiting for native UI');
 }
 (async () => {
-  const server = spawn(process.env.MUSO_TEST_PYTHON || 'python3', [path.join(__dirname, 'serve_listening_fixture.py')]);
+  const server = spawn(process.env.MUSO_TEST_PYTHON || 'python3', [path.join(__dirname, 'serve_listening_fixture.py')], {env:{...process.env,MUSO_TEST_FINDS:'1'}});
   let dom, logs = '';
   server.stderr.on('data', chunk => logs += chunk);
   try {
@@ -77,7 +77,7 @@ async function until(predicate) {
         } catch (e) {w.MusoAndroid.resolve(id,null,e.message);}
       },1);
     }};
-    for (const file of ['android.js','sound.js','mixes.js','app.js']) w.eval(fs.readFileSync(path.join(__dirname,'../static',file),'utf8') + (file === 'app.js' ? '\nwindow.testQueue = addToQueue; window.testRepeat = setRepeat;' : ''));
+    for (const file of ['android.js','sound.js','mixes.js','app.js']) w.eval(fs.readFileSync(path.join(__dirname,'../static',file),'utf8') + (file === 'app.js' ? '\nwindow.testQueue = addToQueue; window.testRepeat = setRepeat; window.testRefresh = refresh;' : ''));
     await until(() => d.querySelectorAll('.track').length === 4);
     assert.equal(d.getElementById('install').hidden,true);
     const click = async text => { const el=[...d.querySelectorAll('button')].find(b=>(b.getAttribute('aria-label')||b.textContent)===text);assert.ok(el,text);el.click();await wait(30);};
@@ -235,6 +235,9 @@ async function until(predicate) {
     assert.equal(state.sleepUntil,0);
     await click('Discover'); await click('Discovery settings');
     await until(()=>d.querySelector('[aria-label="Discovery direction"]'));
+    assert.equal(d.querySelector('.discovery-advanced').open, false);
+    d.querySelector('.discovery-advanced summary').click();
+    assert.equal(d.querySelector('.discovery-advanced').open, true);
     const genreInput = d.querySelector('[aria-label="Genre or style guidance"]');
     assert.equal(genreInput.value, 'Bedroom Pop, Art Pop, Desi Pop, Soft Rock');
     assert.equal(d.querySelectorAll('.discovery-genres [aria-pressed="true"]').length, 4);
@@ -261,6 +264,7 @@ async function until(predicate) {
     assert.equal(d.querySelector('[aria-label="Include live and session recordings"]').checked,false);
     assert.equal(d.querySelector('[aria-label="Exclude Anime from discovery"]').checked,false);
     assert.equal(d.querySelectorAll('.discovery-genres [aria-pressed="true"]').length,0);
+    assert.equal(d.querySelector('.discovery-advanced').open, false, 'Less-used controls start collapsed without resetting their values');
     await click('Close'); await click('Discover Now');
     await until(()=>[...d.querySelectorAll('button')].find(b=>b.textContent==='Stop batch')?.hidden===false);
     await click('Stop batch');
@@ -274,6 +278,36 @@ async function until(predicate) {
     await click('Close'); await click('How it works');
     assert.equal(d.querySelectorAll('.discovery-help a').length,3);
     await click('Close');
+    await click('Library'); await click('Options for Amber'); await click('Discover from this song · up to 3');
+    assert.ok(d.querySelector('.discovery-seed').textContent.includes('Amber'));
+    await click('Stop batch');
+    await click('View Daily Finds');
+    const setFindFilter = value => {
+      const select = d.querySelector('[aria-label="Filter Daily Finds"]');
+      select.value = value; select.dispatchEvent(new w.Event('change'));
+    };
+    const findTitles = () => [...d.querySelectorAll('.track .song strong')].map(el => el.textContent);
+    setFindFilter('unheard');
+    assert.deepEqual(findTitles().sort(), ['Blue','Dawn']);
+    await click('Play all');
+    assert.deepEqual([...state.ids].sort(), ['1','3']);
+    assert.equal(JSON.parse(w.localStorage.getItem('muso.browsing.v1')).findsFilter, 'unheard');
+    await fetch(url+'/api/tracks/1/played', {method:'POST', headers:{'X-Muso-Token':token}});
+    await w.testRefresh();
+    assert.deepEqual(findTitles(), ['Dawn']);
+    await click('Discover'); await click('Play unheard finds');
+    assert.deepEqual([...state.ids], ['3']);
+    await fetch(url+'/api/tracks/3/played', {method:'POST', headers:{'X-Muso-Token':token}});
+    await w.testRefresh();
+    assert.equal([...d.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='Play unheard finds').hidden, true);
+    await click('View Daily Finds');
+    assert.ok(d.querySelector('.empty').textContent.includes('All caught up'));
+    await click('Show all finds');
+    assert.equal(findTitles().length,4);
+    const savedTracks=(await (await fetch(url+'/api/library')).json()).tracks;
+    setFindFilter('liked');
+    assert.deepEqual(findTitles().sort(),savedTracks.filter(t=>t.liked).map(t=>t.title).sort());
+    console.log('PASS: compact discovery controls, selected-song context, unheard/liked finds, played-state refresh and native unheard playback');
     console.log('PASS: discovery settings persist through native bridge; Back protects edits; cancel, exclusions and sources');
     console.log('PASS: remembered personal mixes, continuous-play opt-in and clear, custom and extended sleep timers');
     console.log('PASS: offline mix preview, native play order, repeat reset and playlist saving');

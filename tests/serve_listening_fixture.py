@@ -7,6 +7,7 @@ import wave
 import os
 import math
 import struct
+from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -49,6 +50,9 @@ with tempfile.TemporaryDirectory(prefix="muso-listening-test-") as root:
                 VALUES (?,?,?,?,?,?,?,?)""", (f'large-{i}', title, 'Scale Artist', 'Scale Album', 120, '0.wav', 'local', now+i+1))
         db.execute("INSERT INTO playlists VALUES ('sample','Sample playlist',?)", (now,))
         db.execute("INSERT INTO playlist_tracks VALUES ('sample','0',0)")
+        if os.environ.get('MUSO_TEST_FINDS') == '1':
+            db.executemany('INSERT INTO daily_discovery VALUES (?,?)',
+                           [(date.today().isoformat(), str(i)) for i in range(4)])
     server = make_server("127.0.0.1", 0, app, threaded=True)
     print(f"http://127.0.0.1:{server.server_port}", flush=True)
     server.serve_forever()

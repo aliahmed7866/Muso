@@ -187,11 +187,13 @@ def seeds_for(db, config=None):
           AND (d.track_id IS NULL OR t.liked=1 OR t.plays>0) AND ({condition})
         ORDER BY t.liked DESC, t.last_played DESC, t.plays DESC, t.created DESC LIMIT 200
     """, args)
-    blocked = {r[0] for r in db.execute("SELECT value FROM discovery_feedback WHERE kind='artist'")}
-    return [row for row in rows if key(artist_name(row['artist'])) not in blocked and allowed_style(row, config)]
+    blocked = {(r['kind'], r['value']) for r in db.execute('SELECT kind,value FROM discovery_feedback')}
+    return [row for row in rows if ('artist', key(artist_name(row['artist']))) not in blocked
+            and ('song', feedback_key('song', row['title'], row['artist'])) not in blocked
+            and allowed_style(row, config)]
 
 
-def discovery_queries(seeds, blocked_artists, rng, config=None):
+def discovery_queries(seeds, blocked_artists, rng, config=None, *, from_song=False):
     config = config or DEFAULT_SETTINGS
     by_artist = {}
     for seed in seeds:
@@ -201,13 +203,16 @@ def discovery_queries(seeds, blocked_artists, rng, config=None):
     choices = sorted(by_artist.values(), key=lambda pair: rng.random() ** (
         1 / (1 + 3 * pair[1]['liked'] + math.log1p(max(0, pair[1]['plays'])))
     ), reverse=True)[:3]
-    focuses = style_focuses(config)
+    focuses = [] if from_song else style_focuses(config)
     # Reserve a query for every selected style before the nine-query budget.
     # Previously the fourth style could disappear behind six artist queries.
     queries = [(f"{focus} music official audio", '', True, f"Your style guidance: {focus}.")
                for focus in focuses] if config['mode'] != 'familiar' else []
     for index, (artist, seed) in enumerate(choices):
         focus = focuses[index % len(focuses)] if focuses else seed['genre']
+        if from_song and config['mode'] != 'familiar':
+            queries.append((f"{seed['title'][:45]} {artist[:45]} similar songs official audio", artist, True,
+                            f"Based on {seed['title']} by {artist}."))
         if config['mode'] != 'familiar':
             anchor = focus or seed['title']
             queries.append((f"{anchor} {artist} similar artists official audio", artist, True,
@@ -244,13 +249,18 @@ def run(store, day, manual=False, context=None):
             return
         config = context['settings']
         seeds = seeds_for(db, config)
+        seed_id = ''
         if manual:
+            requested = db.execute("SELECT value FROM preferences WHERE key='discovery_seed'").fetchone()
+            seed_id = requested[0] if requested else ''
             selected = db.execute("""
                 SELECT t.title,t.artist,t.genre,t.album,t.liked,t.plays FROM tracks t
                 JOIN preferences p ON p.value=t.id WHERE p.key='discovery_seed'
             """).fetchone()
             if selected is not None:
                 seeds = [selected]
+            elif seed_id:
+                raise importer.ImportFailure('The starting song was removed. Choose another song or start a general discovery batch.')
         feedback = {(row['kind'], row['value']) for row in db.execute('SELECT kind,value FROM discovery_feedback')}
         known_artists = {key(artist_name(row[0])) for row in db.execute('SELECT DISTINCT artist FROM tracks')}
         recent_artists = {key(artist_name(row['artist'])) for row in db.execute("""
@@ -262,6 +272,8 @@ def run(store, day, manual=False, context=None):
     def gate(db):
         if not store.can_discover(store.discovery_status(db), manual, context):
             return 'stopped'
+        if seed_id and not db.execute('SELECT 1 FROM tracks WHERE id=?', (seed_id,)).fetchone():
+            raise importer.ImportFailure('The starting song was removed. Choose another song or start a general discovery batch.')
         if (day != date.today().isoformat()
                 or db.execute("SELECT 1 FROM jobs WHERE status='queued' LIMIT 1").fetchone()):
             return 'yield'
@@ -272,7 +284,7 @@ def run(store, day, manual=False, context=None):
 
     rng = random.SystemRandom()
     matches, seen, failures = [], set(), []
-    queries = discovery_queries(seeds, blocked_artists, rng, config)
+    queries = discovery_queries(seeds, blocked_artists, rng, config, from_song=bool(seed_id))
     for query, artist, explore, reason in queries:
         with store.db() as db:
             result = gate(db)

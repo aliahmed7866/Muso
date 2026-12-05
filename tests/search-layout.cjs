@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 (async () => {
-  const server = spawn(process.env.MUSO_TEST_PYTHON || 'python3', [path.join(__dirname, 'serve_listening_fixture.py')], {env:{...process.env,MUSO_TEST_EXTRA_TRACKS:'48'}});
+  const server = spawn(process.env.MUSO_TEST_PYTHON || 'python3', [path.join(__dirname, 'serve_listening_fixture.py')], {env:{...process.env,MUSO_TEST_EXTRA_TRACKS:'48',MUSO_TEST_FINDS:'1'}});
   let browser, logs='';
   server.stderr.on('data', data => logs += data);
   try {
@@ -175,6 +175,7 @@ const path = require('node:path');
     assert.equal(await page.locator('body.keyboard-search').count(),0);
     await page.setViewportSize({width:390,height:844});
     await button('Discover').click(); await button('Discovery settings').click();
+    assert.equal(await page.locator('.discovery-advanced').evaluate(el=>el.open),false);
     for(const [width,height] of [[320,568],[390,844]]) {
       await page.setViewportSize({width,height});
       assert.equal(await page.locator('#dialog').evaluate(d=>d.scrollWidth<=d.clientWidth),true);
@@ -183,6 +184,9 @@ const path = require('node:path');
       await save.scrollIntoViewIfNeeded();
       assert.equal(await save.evaluate(el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}),true);
     }
+    await page.locator('.discovery-advanced summary').click();
+    await page.getByRole('combobox',{name:'Songs per manual batch',exact:true}).selectOption('2');
+    await capture('discovery-advanced');
     await page.getByRole('combobox',{name:'Discovery direction',exact:true}).selectOption('adventurous');
     await page.getByRole('textbox',{name:'Genre or style guidance',exact:true}).fill('jazz, indie soul');
     await button('Save discovery settings').click();
@@ -190,8 +194,17 @@ const path = require('node:path');
     await button('Discovery settings').click();
     assert.equal(await page.getByRole('combobox',{name:'Discovery direction',exact:true}).inputValue(),'adventurous');
     assert.equal(await page.getByRole('textbox',{name:'Genre or style guidance',exact:true}).inputValue(),'jazz, indie soul');
+    assert.equal(await page.locator('[aria-label="Songs per manual batch"]').inputValue(),'2');
+    assert.equal(await page.locator('.discovery-advanced').evaluate(el=>el.open),false);
     await button('Close').click();
     await capture('discovery-configured');
+    await button('View Daily Finds').click();
+    await page.getByRole('combobox',{name:'Filter Daily Finds',exact:true}).selectOption('unheard');
+    for(const width of [320,390,768]) {
+      await page.setViewportSize({width,height:844});
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+      await capture('unheard-finds-'+width);
+    }
     assert.deepEqual(errors,[]);
     console.log('PASS: high and sticky search; immediate song access; online-search handoff; focus preservation; compact transport and long titles');
   } finally {if(browser)await browser.close();server.kill();}
