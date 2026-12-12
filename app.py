@@ -1128,7 +1128,7 @@ def create_app(data_dir=None):
             else:
                 with store.db() as db:
                     options = {} if strict else recordings.options(discovery.settings(db))
-                entries = importer.search(query, **options)
+                entries = importer.search(query, mode='studio' if strict else 'youtube', **options)
             result = dict(status='done', results=entries)
         except importer.ImportFailure as exc:
             result = dict(status='failed', error=str(exc)[:700])
@@ -1180,13 +1180,15 @@ def create_app(data_dir=None):
 
     @app.post('/api/search')
     def search():
-        query = text_field(body(), 'query', 160)
+        data = body()
+        query = text_field(data, 'query', 160)
+        strict = data.get('studio_only') is True
         if not search_lock.acquire(blocking=False):
             abort(429, 'A search is already running. Please wait.')
         try:
             with store.db() as db:
-                options = recordings.options(discovery.settings(db))
-            return jsonify(results=importer.search(query, **options))
+                options = {} if strict else recordings.options(discovery.settings(db))
+            return jsonify(results=importer.search(query, mode='studio' if strict else 'youtube', **options))
         finally:
             search_lock.release()
 

@@ -42,6 +42,7 @@ const totalTime = seconds => seconds >= 3600 ? `${Math.floor(seconds / 3600)}h $
   : seconds >= 60 ? `${Math.floor(seconds / 60)}m` : `${Math.floor(seconds)}s`;
 
 const iconPaths = {
+  external: 'M6 18 18 6M7 6h11v11',
   library: 'M4 4v16M9 4v16M14 5l5-1 3 15-5 1z',
   search: 'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',
   playlist: 'M4 5h12M4 10h12M4 15h7M17 13v7M13.5 16.5h7',
@@ -1094,7 +1095,7 @@ function renderView() {
     localMix.lastChild.append(button('Play my mix', playPersonalMix, 'primary'), button('Create instant mix', () => instantMix()));
     const updateSound = daily?.sound?.length ? soundCard(localMix, daily.sound) : null;
     if (tracks.length || updateSound) $('body').append(localMix);
-    const search = form('Song and artist', 'Song or artist', 'Search', query => {
+    const search = form('Song and artist', 'Search YouTube', 'Search', query => {
       if (playlistLink(query)) return copyPlaylist(query,true);
       priorResults.length=0;
       return searchInto(query, results);
@@ -2333,7 +2334,7 @@ let lastSearch = null;
 const priorResults = [];
 let returnToSongs = null;
 
-function discoverQuery(text, refine = false) {
+function discoverQuery(text, refine = false, studio = false) {
   const query = text.trim().slice(0,160);
   if (!query) return;
   if (playlistLink(query)) return copyPlaylist(text,true);
@@ -2342,14 +2343,14 @@ function discoverQuery(text, refine = false) {
     priorResults.length=0;
     lastSearch=null;
     navigate('discover');
-  } else if (refine && lastSearch && lastSearch.query !== query) {
-    priorResults.push(lastSearch);
+  } else if (refine && lastSearch && (lastSearch.query !== query || lastSearch.studio !== studio)) {
+    priorResults.push({...lastSearch,scroll:window.scrollY});
     if (priorResults.length>5) priorResults.shift();
   }
   const field = $('search-dock').querySelector('input');
   field.value = query;
   field.dispatchEvent(new Event('input',{bubbles:true}));
-  return searchInto(query,document.querySelector('.discovery-results'));
+  return searchInto(query,document.querySelector('.discovery-results'),null,studio);
 }
 
 function backToResults(results) {
@@ -2361,7 +2362,7 @@ function backToResults(results) {
     field.value=lastSearch.query || '';
     field.dispatchEvent(new Event('input',{bubbles:true}));
     displayResults(results,lastSearch);
-    window.scrollTo(0,0);
+    window.scrollTo({top:lastSearch.scroll||0,behavior:"instant"});
   } else if (returnToSongs) {
     const restore = returnToSongs;
     clearResults(results);
@@ -2377,9 +2378,9 @@ function returnButton(results) {
   return back;
 }
 
-function searchAlternatives(query) {
+function searchAlternatives(query,studio) {
   const group=node('div',undefined,'search-alternatives');
-  group.append(node('strong','No studio match yet'),
+  group.append(node('strong',studio?'No studio match yet':'No YouTube results yet'),
     node('p','Try a shorter search or add a direct link.','muted'));
   const simpler = query.replace(/\s*[\[(].*?[\])]/g,' ').replace(/\b(?:official|video|audio|lyrics?|hd|4k|remastered|visuali[sz]er)\b/ig,' ').replace(/\s+/g,' ').trim();
   const pieces = simpler.split(/\s+[-–—·|]\s+|\s+(?:by|feat\.?|ft\.?)\s+/i);
@@ -2421,13 +2422,21 @@ function clearResults(results) {
 
 function displayResults(results, batch) {
   const bar = node('div', undefined, 'result-heading');
-  bar.append(node('strong', batch.review ? 'Suggested for you' : (batch.items.length === 1 ? '1 result' : batch.items.length + ' results')),
-    button('Clear results', () => clearResults(results), 'quiet'));
+  if (batch.review || batch.studio) {
+    bar.append(node('strong',batch.review?'Suggested for you':'Studio audio'),
+      button('Clear results', () => clearResults(results),'quiet'));
+  } else {
+    const source=searchLink(batch.query,'YouTube');
+    source.append(node('small',String(batch.items.length)));
+    const studio=button('Studio audio',()=>discoverQuery(batch.query,true,true),'studio-only');
+    studio.prepend(icon('disc'));
+    bar.append(source,studio);
+  }
   results.replaceChildren(bar);
   const back=returnButton(results);
   if (back) results.prepend(back);
   if (batch.review) results.append(node('p', 'Choose what to import. These go to your library through Imports.', 'muted'));
-  results.append(!batch.review && !batch.items.length ? searchAlternatives(batch.query) : candidates(batch.items,null,batch.review));
+  results.append(!batch.review && !batch.items.length ? searchAlternatives(batch.query,batch.studio) : candidates(batch.items,null,batch.review));
   document.body.classList.add('show-results');
 }
 
@@ -2438,7 +2447,7 @@ function resultStatus(action, url) {
   const ready = saved || (match?.status === 'done' && trackById(match.track_id));
   const pending = ['queued','working','needs_match'].includes(match?.status);
   const failed = match?.status === 'failed';
-  action.textContent = ready ? 'Play saved song' : failed ? 'Review failure' : pending ? 'View import' : 'Import audio';
+  action.textContent = ready ? 'Play saved song' : failed ? 'Review failure' : pending ? 'View import' : action.dataset.check ? 'Check & save' : 'Import audio';
   action.classList.toggle('primary', !ready && !pending && !failed);
   action.prepend(icon(ready ? 'play' : pending ? 'clock' : failed ? 'refresh' : 'download'));
   action.disabled = false;
@@ -2464,18 +2473,61 @@ function updateResultActions() {
   for (const action of document.querySelectorAll('.discovery-results [data-recording]')) resultStatus(action, action.dataset.recording);
 }
 
+function youtubeLink(url,label) {
+  const link=node('a',label,'youtube-link');
+  link.href=url;
+  link.rel='noopener noreferrer';
+  if (!native) link.target='_blank';
+  link.append(icon('external'));
+  return link;
+}
+
+function searchLink(query,label) {
+  const params=new URLSearchParams({search_query:query});
+  const link=youtubeLink('https://www.youtube.com/results?'+params,label);
+  link.setAttribute('aria-label','Open results on YouTube');
+  return link;
+}
+
+// Only an explicit request for studio audio derives a second query from a hit.
+// Keep the user's original text, response order and scroll offset for Back.
+function findResultAudio(result,job,list) {
+  const artist=result.artist.replace(/\s*(?:- Topic|VEVO)$/i,'').trim();
+  let title=result.title.replace(/\s*[\[(](?=[^)\]]*(?:official|video|lyrics?|visuali[sz]er|remix|live|cover|slowed|sped up|4k|hd)\b)[^)\]]*[\])]/gi,'')
+    .replace(/\s*(?:official (?:music )?(?:video|audio)|music video|lyrics?)\s*$/i,'').trim() || result.title;
+  if (artist && !normaliseSearch(title).includes(normaliseSearch(artist)) && !/\s[-–—|]\s/.test(title)) title+=' '+artist;
+  const query=title.slice(0,160);
+  if (!job) return discoverQuery(query,true,true);
+  const panel=node('div',undefined,'studio-results');
+  const output=node('div');
+  const top=dialog.scrollTop;
+  const back=button('Back to results',()=>{
+    output.searchRequest=null;
+    panel.remove(); list.hidden=false; dialog.scrollTop=top;
+  },'result-back quiet');
+  back.prepend(icon('arrow'));
+  panel.append(back,node('strong','Studio audio'),output);
+  list.hidden=true; list.after(panel); dialog.scrollTop=0;
+  return searchInto(query,output,job,true);
+}
+
 function candidates(results, job, review = false) {
   const list = node('div', undefined, 'stack');
   if (!results.length) list.append(node('p', review ? 'No new matches. Try another style or a broader discovery direction.' : 'No suitable audio found. Try the song title and artist, without video or lyrics.'));
   const replacement = job?.replacement;
   for (const result of results) {
     const card = node('div', undefined, 'card recording');
-    const link = node('a', 'Check on YouTube');
-    link.href = result.url;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
+    const source=result.youtube_type;
+    const collection=['Channel','Playlist','Mix'].includes(source);
+    const link=youtubeLink(result.url,source?'Open on YouTube':'Check on YouTube');
     const actions = node('div', undefined, 'actions');
-    if (replacement) {
+    if (source) card.classList.add('youtube-row');
+    if (result.importable === false) {
+      if (!collection && source!=='Live' && source!=='Upcoming') {
+        const find=button('Find audio',()=>findResultAudio(result,job,list),'find-audio');
+        find.prepend(icon('search')); actions.append(find);
+      }
+    } else if (replacement) {
       const saved = tracks.find(t => t.source_url === result.url);
       if (saved) actions.append(node('small', saved.id === replacement.id ? 'Current recording' : 'Already saved', 'muted'));
       else actions.append(button('Replace recording', () => replaceRecording(replacement, result), 'primary'));
@@ -2483,6 +2535,7 @@ function candidates(results, job, review = false) {
     else {
       const action = button('', () => {});
       action.dataset.recording = result.url;
+      if (result.needs_check) action.dataset.check = 'true';
       action.dataset.title = Array.from([result.title, result.artist].filter(Boolean).join(' · ')).slice(0,300).join('');
       resultStatus(action, result.url);
       actions.append(action);
@@ -2495,12 +2548,15 @@ function candidates(results, job, review = false) {
       coverArt(art,{id:result.url});
       card.append(art);
     }
-    const artist = result.artist.replace(/\s*- Topic$/i,'');
+    const artist = source ? result.artist : result.artist.replace(/\s*- Topic$/i,'');
     if (result.kind) details.append(node('small', result.kind, 'recording-kind'));
-    details.append(node('strong', playerTitle({title:result.title, artist})),
-      node('p',artist + (result.duration ? ' · ' + time(result.duration) : ''),'muted'));
+    details.append(node('strong', source ? result.title : playerTitle({title:result.title,artist})));
+    const meta=[artist,result.duration ? time(result.duration) : ''].filter(Boolean);
+    if (meta.length) details.append(node('p',meta.join(' · '),'muted'));
     card.append(details);
-    if (!job) card.append(iconButton('compass',()=>exploreResult(result),'Discover from '+result.title,'explore-song'));
+    if (!job && !collection && artist) card.append(iconButton('compass',()=>exploreResult(result),'Discover from '+result.title,'explore-song'));
+    else if (!job) card.classList.add('wide-title');
+    if (actions.children.length===1) actions.classList.add('link-only');
     if (result.reason) card.append(node('small', result.reason, 'match-reason'));
     card.append(actions);
     list.append(card);
@@ -2508,14 +2564,15 @@ function candidates(results, job, review = false) {
   return list;
 }
 
-async function searchInto(query, results, job) {
+async function searchInto(query, results, job, studio = false) {
+  studio=studio || !!job?.replacement;
   const review = query === null;
   const request = {review};
   if (!job) {
     if (review) {priorResults.length=0;returnToSongs=null;}
     lastSearch = null;
     const busy = node('div', undefined, 'result-heading');
-    busy.append(node('strong', review ? 'Finding suggestions…' : 'Searching YouTube…'),
+    busy.append(node('strong', review ? 'Finding suggestions…' : studio ? 'Finding studio audio…' : 'Searching YouTube…'),
       button('Hide', () => clearResults(results), 'quiet'));
     results.replaceChildren(busy);
     const back=returnButton(results);
@@ -2523,13 +2580,14 @@ async function searchInto(query, results, job) {
     document.body.classList.add('show-results');
     finishSearch();
     window.scrollTo({top: 0, behavior: 'instant'});
-  } else results.replaceChildren(node('p', 'Searching YouTube…'));
+  } else results.replaceChildren(node('p',studio?'Finding studio audio…':'Searching YouTube…'));
   results.searchRequest = request;
   results.setAttribute('aria-live', 'polite');
   results.setAttribute('aria-busy', 'true');
   try {
-    const task = await api('search/tasks', 'POST', review ? {review:true} : job?.replacement ? {query,studio_only:true} : {query});
-    const deadline = Date.now() + 180000;
+    const task = await api('search/tasks', 'POST', review ? {review:true} : studio ? {query,studio_only:true} : {query});
+    const started = Date.now();
+    const deadline = started + 180000;
     while (results.isConnected && results.searchRequest === request) {
       const data = await api('search/tasks/' + task.id);
       if (!results.isConnected || results.searchRequest !== request) return;
@@ -2537,17 +2595,18 @@ async function searchInto(query, results, job) {
       if (data.status === 'done') {
         if (job) results.replaceChildren(candidates(data.results, job));
         else {
-          lastSearch = {query, review, items: data.results, revision: daily?.revision};
+          lastSearch = {query, review, studio, items: data.results, revision: daily?.revision};
           displayResults(results, lastSearch);
         }
         return;
       }
       if (Date.now() >= deadline) throw new Error('The search is taking too long. Check your connection, then retry.');
-      await new Promise(resolve => setTimeout(resolve, 1000));
+      await new Promise(resolve => setTimeout(resolve, Date.now()-started < 5000 ? 400 : 1000));
     }
   } catch (error) {
     if (results.isConnected && results.searchRequest === request) {
-      results.replaceChildren(node('p', error.message), button('Retry search', () => searchInto(query, results, job)));
+      results.replaceChildren(node('p', error.message), button('Retry search', () => searchInto(query, results, job,studio)));
+      if (query) results.append(searchLink(query,'Open results on YouTube'));
       const back=!job && returnButton(results);
       if (back) results.prepend(back);
       if (!job) results.append(button('Clear results', () => clearResults(results), 'quiet'));

@@ -1,6 +1,12 @@
-# Muso Android 13.0
+# Muso Android 13.1
 
 This APK bundles the existing Muso interface and Flask library logic in the app with Chaquopy. Requests run in process: **no Termux, localhost server, port, shell or separate installation is required**. Native Media3 ExoPlayer and a MediaSessionService own audio playback, the queue, media notification, Bluetooth transport, audio focus, headphones disconnect handling, sleep timers and listening counts. Closing/recreating the screen does not own or stop music.
+
+## Online search in 13.1.0
+
+**Discover** sends your typed query to the public YouTube results page and displays the first 20 supported entries in the order returned. Videos, mixes, playlists and live results can appear. Searches use no YouTube account. Tap the YouTube heading to see the same query in your own YouTube session. Results can vary by account, location and time.
+
+**Find audio** uses a result's title to look for a studio recording. **Studio audio** searches for release audio for the current query. **Back to results** restores your original place. A verified channel with a shortened distributor credit may offer **Check & save**. Muso still checks the full recording before saving and leaves automated imports on the stricter rules.
 
 ## Public playlist copies and search in 13.0.0
 

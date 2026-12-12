@@ -73,19 +73,20 @@ def ytdlp(args, timeout=120):
     return result.stdout
 
 
-def search(query, *, versions=()):
+def search(query, *, versions=(), mode="automatic"):
     query = str(query).strip()[:160]
     if not query:
         raise ImportFailure("Enter a song and artist to search.")
-    raw = ytdlp(['--flat-playlist', '--dump-single-json', '--playlist-end', str(recordings.SEARCH_SIZE),
-                 '--', f'ytsearch{recordings.SEARCH_SIZE}:' + recordings.search_query(query)])
+    limit, source = recordings.search_source(query, mode)
+    raw = ytdlp(['--flat-playlist', '--dump-single-json', '--playlist-end', str(limit), '--', source])
     try:
         data = json.loads(raw)
         if not isinstance(data, dict) or not isinstance(data.get('entries', []), list):
             raise ValueError('Unexpected search result')
     except ValueError as exc:
         raise ImportFailure('YouTube returned an unreadable search result. Retry or update the downloader using the README.') from exc
-    return recordings.results(data.get('entries', []), query, versions)
+    entries = data.get('entries', [])
+    return recordings.search_results(entries, query, versions, mode)
 
 
 def spotify_title(url):

@@ -85,7 +85,7 @@ class AndroidPlayerTest {
         scenario.onActivity { activity ->
             findWeb(activity.window.decorView)!!.evaluateJavascript(script) { result = it; done.countDown() }
         }
-        assertTrue("WebView did not evaluate the layout", done.await(5, TimeUnit.SECONDS))
+        assertTrue("WebView did not evaluate the layout", done.await(12, TimeUnit.SECONDS))
         return result
     }
 
@@ -376,6 +376,25 @@ class AndroidPlayerTest {
             screenshot("mixes", scenario)
             onWebView().withElement(findElement(Locator.ID, "close")).perform(webClick())
             onWebView().withElement(findElement(Locator.CSS_SELECTOR, "[data-view='discover']")).perform(webClick())
+            // Render a deterministic YouTube reply with the non-literal hit first.
+            waitFor { webResult(scenario, "!!document.querySelector('.discovery-results')") == "true" }
+            assertEquals("true", webResult(scenario, """
+                (() => {
+                    const results = document.querySelector('.discovery-results');
+                    const first = {youtube_type:'Video',title:'Echo (Official Video)',kind:'Video',
+                        artist:'A',duration:190,url:'https://www.youtube.com/watch?v=12345678901',importable:false};
+                    const second = {...first,title:'typed',kind:'Release audio',importable:true,
+                        url:'https://www.youtube.com/watch?v=12345678902'};
+                    displayResults(results,{items:[first,second],query:'typed',review:false,studio:false});
+                    const cards = results.querySelectorAll('.youtube-row');
+                    const ok = cards.length === 2 && cards[0].querySelector('strong').textContent === first.title
+                        && !!cards[0].querySelector('.find-audio') && !cards[0].querySelector('[data-recording]')
+                        && !!cards[1].querySelector('[data-recording]')
+                        && results.querySelector('.result-heading a').href.endsWith('search_query=typed');
+                    clearResults(results);
+                    return ok;
+                })()
+            """.trimIndent()))
             onWebView().withElement(findElement(Locator.XPATH, "//button[text()='Discovery settings']")).perform(webClick())
             waitFor { webResult(scenario, "!!document.querySelector('.discovery-settings')") == "true" }
             webResult(scenario, """

@@ -1,5 +1,7 @@
 """Search stays responsive and exposes useful failures without live YouTube calls."""
+import json
 import sys
+import urllib.parse
 import tempfile
 import threading
 import time
@@ -10,6 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import create_app
 import importer
+import recordings
 
 
 class SearchTests(unittest.TestCase):
@@ -31,12 +34,78 @@ class SearchTests(unittest.TestCase):
             time.sleep(.01)
         self.fail('Search worker never finished')
 
+    def test_typed_search_keeps_order_and_preserves_non_literal_hits(self):
+        rows = [
+            dict(id='00000000001', title='Corrected song (Official Video)', channel='North', duration=210),
+            dict(id='RD00000000001', title='A mix', ie_key='YoutubeTab'),
+            dict(id='00000000002', title='No other words in common', channel='North - Topic', duration=120),
+            dict(id='00000000003', title='North Song', channel='North - Topic', duration=140),
+            dict(id='00000000004', title='Live this evening', live_status='is_upcoming'),
+            dict(id='PLabcdef3456', title='A list', ie_key='YoutubeTab'),
+            dict(id='UC' + 'a'*22, title='A channel', ie_key='YoutubeTab'),
+            dict(id='00000000005', title='Short', url='https://youtube.com/shorts/00000000005')]
+        query = 'nrth sogn + 演奏 & sp=123'
+        with patch('importer.ytdlp',return_value=json.dumps(dict(entries=rows))) as provider:
+            response = self.done(self.start(query).json['id'])
+            sync = self.client.post('/api/search',headers=self.headers,json=dict(query=query)).json
+        self.assertEqual(response['results'],sync['results'])
+        calls = [call.args[0][-1] for call in provider.call_args_list]
+        self.assertEqual(len(calls),2)
+        for source in calls:
+            url = urllib.parse.urlsplit(source)
+            self.assertEqual(url.netloc+url.path,'www.youtube.com/results')
+            self.assertEqual(urllib.parse.parse_qs(url.query),{'search_query':[query]})
+        hits = response['results']
+        self.assertEqual([r['title'] for r in hits],[r['title'] for r in rows])
+        self.assertEqual([r['youtube_type'] for r in hits],
+                         ['Video','Mix','Video','Video','Upcoming','Playlist','Channel','Short'])
+        self.assertEqual([r['importable'] for r in hits],[False,False,True,True,False,False,False,False])
+        self.assertFalse(self.client.get('/api/jobs').json['jobs'])
+
+    def test_android_keeps_the_same_first_page(self):
+        import android_downloader
+        rows = [dict(id=str(i).zfill(11),title='Nonliteral '+str(i),duration=130,
+                     channel='Unknown') for i in range(30)]
+        rows.insert(0,dict(id='unsafe/URL!',title='Never link this',url='https://example.com'))
+        rows.insert(0,None)
+        data = dict(entries=rows)
+        with patch('yt_dlp.YoutubeDL') as ctor:
+            provider = ctor.return_value.__enter__.return_value.extract_info
+            provider.return_value = data
+            actual = android_downloader.search('song a + b?',mode='youtube')
+            self.assertEqual(ctor.call_args.args[0]['playlistend'],20)
+            provider.assert_called_once_with('https://www.youtube.com/results?search_query=song+a+%2B+b%3F',download=False)
+        with patch('importer.ytdlp',return_value=json.dumps(data)):
+            self.assertEqual(actual,importer.search('song a + b?',mode='youtube'))
+        self.assertEqual([r['title'] for r in actual],['Nonliteral '+str(i) for i in range(20)])
+        self.assertTrue(all(r['url'].startswith('https://www.youtube.com/watch?v=') for r in actual))
+
+    def test_studio_toggle_has_its_own_query_and_never_changes_auto_downloads(self):
+        partial = dict(id='00000000001',title='Song',channel='Band',duration=120,
+                       channel_is_verified=True,description='Provided to YouTube by Music label ...')
+        other = dict(partial,id='00000000002',channel_is_verified=False)
+        video = dict(partial,id='00000000003',title='Song (Music Video)')
+        topic = dict(partial,id='00000000004',title='Another title',channel='Band - Topic')
+        raw = json.dumps(dict(entries=[partial,other,video,topic]))
+        with patch('importer.ytdlp',return_value=raw) as provider:
+            resp = self.client.post('/api/search/tasks',json=dict(query='Song',studio_only=True),headers=self.headers)
+            results = self.done(resp.json['id'])['results']
+            self.assertTrue(provider.call_args.args[0][-1].endswith('Song official audio'))
+            self.assertEqual([r['title'] for r in results],['Song','Another title'])
+            self.assertTrue(results[0]['needs_check'])
+            self.assertFalse(results[1]['needs_check'])
+            self.assertEqual([r['title'] for r in importer.search('Song')],['Another title'])
+        with self.assertRaises(importer.RecordingRejected):
+            importer.check_recording(partial,'youtube')
+        self.assertIsNone(recordings.classify(video,preview=True))
+
     def test_slow_search_does_not_hold_http_request_and_reuses_running_query(self):
         release = threading.Event()
         entered = threading.Event()
         result = [{'title': 'Song', 'artist': 'Artist', 'duration': 180,
                    'url': 'https://www.youtube.com/watch?v=abcdefghijk'}]
-        def slow_search(query):
+        def slow_search(query, *, mode):
+            self.assertEqual(mode, 'youtube')
             entered.set()
             self.assertTrue(release.wait(5))
             return result

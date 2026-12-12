@@ -15,15 +15,17 @@ def options(timeout=120):
                 noplaylist=True, cachedir=False, progress_hooks=[progress])
 
 
-def search(query, *, versions=()):
+def search(query, *, versions=(), mode="automatic"):
     from yt_dlp import YoutubeDL
     query = str(query).strip()[:160]
     if not query:
         raise ImportFailure('Enter a song and artist to search.')
     try:
-        with YoutubeDL(dict(options(), extract_flat=True, playlistend=recordings.SEARCH_SIZE)) as ydl:
-            data = ydl.extract_info(f'ytsearch{recordings.SEARCH_SIZE}:' + recordings.search_query(query), download=False)
-        return recordings.results((data or {}).get('entries') or [], query, versions)
+        limit, source = recordings.search_source(query, mode)
+        with YoutubeDL(dict(options(), extract_flat=True, playlistend=limit)) as ydl:
+            data = ydl.extract_info(source, download=False)
+        entries = (data or {}).get('entries') or []
+        return recordings.search_results(entries, query, versions, mode)
     except Exception as exc:
         raise ImportFailure(_failure_message(exc, search=True)) from exc
 
