@@ -684,8 +684,24 @@ body.keyboard-search main { padding: 0 16px 12px; }
 .illustrated-player footer .controls button:not(.play):not(.on),
 .illustrated-player footer #queue { color: #fff; }
 .illustrated-player dialog:has(.now-playing) {
-  background: radial-gradient(ellipse 145% 74% at 50% 0%, var(--scene-tone), transparent 95%), #171b23;
+  background: linear-gradient(180deg, var(--scene-tone) 0 90px, #171b23 76%);
   border-color: #ffffff22;
+}
+.illustrated-player dialog:has(.now-playing) .dialog-head {
+  background: var(--scene-tone);
+  margin-bottom: 8px;
+}
+.illustrated-player dialog:has(.now-playing) .dialog-head h2 {
+  font-size: 15px; font-weight: 650; letter-spacing: .02em;
+}
+.illustrated-player dialog:has(.now-playing) .dialog-head button:focus-visible {
+  outline-color: var(--scene-accent); outline-offset: 0;
+}
+.illustrated-player .now-art {
+  width: min(260px, 72vw, 31dvh);
+}
+@media (max-height: 670px) {
+  .illustrated-player .now-art { width: min(184px, 25dvh); }
 }
 .illustrated-player .now-playing .now-details p { color: #d4d6e2; }
 .illustrated-player .now-playing .up-next small { color: var(--scene-accent); }

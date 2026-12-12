@@ -149,6 +149,22 @@ class AndroidPlayerTest {
         assertTrue("WebView did not commit its visual frame", frame.await(10, TimeUnit.SECONDS))
         ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand("screencap -p /sdcard/Download/muso-$name.png")).use { it.readBytes() }
     }
+    // Capture the OS-rendered card only on the disposable CI emulator.
+    private fun captureSystemPlayer() {
+        if (InstrumentationRegistry.getArguments().getString("captureShade") != "true") return
+        fun shell(line: String) {
+            ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(line)).use { it.readBytes() }
+        }
+        try {
+            shell("cmd statusbar expand-notifications")
+            Thread.sleep(1200)
+            shell("screencap -p /sdcard/Download/muso-media-card.png")
+        } finally {
+            shell("cmd statusbar collapse")
+            Thread.sleep(650)
+        }
+    }
+
     private fun wav(name: String, seconds: Int, frequency: Double): File {
         val samples = 22050 * seconds
         val data = ByteBuffer.allocate(44 + samples * 2).order(ByteOrder.LITTLE_ENDIAN)
@@ -325,6 +341,7 @@ class AndroidPlayerTest {
             waitFor({ "Expected a cleaned title and artwork in Android's media session" }) { platformArt("Khat") }
             assertEquals(MusoArtwork.uri(id2), main { controller.mediaMetadata.artworkUri })
             assertNull(main { controller.getMediaItemAt(0).mediaMetadata.artworkData })
+            captureSystemPlayer()
             command(JSONObject().put("op", "pause"))
             checkKeyboardSearch(scenario)
             assertFalse(state().getBoolean("autoContinue"))
@@ -398,6 +415,7 @@ class AndroidPlayerTest {
                     true
                 } catch (_: Throwable) { false }
             }
+            screenshot("compact-player", scenario)
             onWebView().withElement(findElement(Locator.ID, "now")).perform(webClick())
             waitFor {
                 try {
