@@ -56,6 +56,13 @@ const iconPaths = {
   shuffle: 'M3 6h3c6 0 6 12 12 12h3M18 15l3 3-3 3M3 18h3c2 0 3-2 4-4M14 8c1-2 2-2 4-2h3M18 3l3 3-3 3',
   repeat: 'M3 10V6h16M16 3l3 3-3 3M21 14v4H5M8 15l-3 3 3 3',
   tune: 'M3 7h4m4 0h10M3 17h10m4 0h4M9 4v6M15 14v6',
+  compass: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M16.8 7.2l-3.1 6.5-6.5 3.1 3.1-6.5Z',
+  queueEnd: 'M3 5h17M3 11h17M3 17h8M18 14v8M14 18h8',
+  pencil: 'M13 6l5 5M4 15 16 3l5 5-12 12-6 1z',
+  remove: 'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7',
+  blocked: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M5 5l14 14',
+  disc: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0M6 11a6 6 0 0 1 5-5',
+  singer: 'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2',
   spark: 'M12 2l3 7 7 3-7 3-3 7-3-7-7-3 7-3z',
   clock: 'M12 8v5l3 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
   check: 'M4 12l5 5L20 6',
@@ -170,6 +177,9 @@ function modal(title, ...content) {
   $('dialog-title').textContent = title;
   $('dialog-notice')?.remove();
   $('dialog-body').replaceChildren(...content);
+  const print = dialog.querySelector('.track-credit .cover')?.style.getPropertyValue('--sleeve');
+  if (print) dialog.style.setProperty('--panorama', print);
+  else dialog.style.removeProperty('--panorama');
   if (!dialog.open) dialog.showModal();
   else {
     const controls = [...dialog.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled)')];
@@ -362,7 +372,7 @@ function renderRecap() {
   const month = recapMonth.getFullYear() + '-' + String(recapMonth.getMonth() + 1).padStart(2, '0');
   const title = recapMonth.toLocaleDateString(undefined, {month: 'long', year: 'numeric'});
   $('summary').textContent = title;
-  const controls = node('div', undefined, 'toolbar');
+  const controls = node('div', undefined, 'toolbar month-picker');
   const step = direction => {
     recapMonth.setMonth(recapMonth.getMonth() + direction);
     renderRecap();
@@ -624,7 +634,7 @@ function renderPlaylists() {
     for (const playlist of matching.slice(0, playlistPage.limit)) {
       const songs = resolve(playlist).tracks.map(trackById).filter(Boolean);
       const card = button('', () => navigate(playlist.id), 'playlist-card', playlist.name);
-      const cover = node('span', '', 'cover'); coverArt(cover, songs[0] || {id: playlist.id});
+      const cover = node('span', '', 'cover'); coverArt(cover, {id:playlist.id});
       if (playlist.rules) {
         card.classList.add('smart-card');
         cover.append(icon('spark'));
@@ -660,20 +670,6 @@ const discoveryTopGenres = ['Bedroom Pop', 'Art Pop', 'Desi Pop', 'Soft Rock'];
 
 // The card only reads style summaries. Matching happens entirely on the device.
 const printColours = ['#c6a3ff','#ff9287','#ffc777','#eb9cd0','#79d6c7','#83bcff'];
-function soundPrint(styles) {
-  const ns = 'http://www.w3.org/2000/svg', print = document.createElementNS(ns, 'svg');
-  print.setAttribute('viewBox', '0 0 192 115');
-  print.setAttribute('aria-hidden', 'true');
-  print.setAttribute('class', 'sound-print');
-  styles.forEach(({strength}, i) => {
-    const y = 72 + i * 7;
-    const path = document.createElementNS(ns, 'path');
-    path.setAttribute('d', 'M0 ' + y + ' C56 ' + y + ' 62 ' + (68 - strength*.57 + i*5) + ' 109 ' + (62 - strength*.48 + i*6)
-      + ' S159 ' + (59+i*6) + ' 211 ' + (13 + i*9));
-    path.setAttribute('stroke', printColours[i]); print.append(path);
-  });
-  return print;
-}
 function soundLabel(settings, styles) {
   const selected = styles.find(style => style.id === settings.profile_focus);
   return selected?.label || styles.slice(0, 3).map(s => s.label).join('  ·  ');
@@ -682,13 +678,13 @@ function soundCard(card, styles) {
   const heading = node('div', undefined, 'sound-heading');
   const title = node('strong', 'Your sound');
   const tune = button('Tune', tuneSound, 'sound-tune', 'Tune your sound');
-  tune.prepend(icon('tune'));
+  tune.replaceChildren(icon('tune'),node('span','Tune'));
   heading.append(title, tune);
   const credits = node('small', '', 'sound-source');
   const summary = node('p');
   const controls = node('div', undefined, 'actions');
   controls.append(button('Play my mix', playPersonalMix, 'primary'), button('Create instant mix', () => instantMix()));
-  card.replaceChildren(soundPrint(styles), credits, heading, summary, controls);
+  card.replaceChildren(credits, heading, summary, controls);
   card.classList.add('sound-card');
   return () => {
     const config = daily.settings, off = config.profile_mode === 'off';
@@ -928,7 +924,7 @@ function renderView() {
   updateDailyControls = null;
   const smartList = smartLists.find(item => item.id === view);
   const playlist = smartList ? smartCollection(smartList) : playlists.find(item => item.id === view);
-  for (const tab of document.querySelectorAll('[data-view]')) {
+  for (const tab of document.querySelectorAll('nav button[data-view]')) {
     const selected = tab.dataset.view === view || (tab.dataset.view === 'playlists' && playlist)
       || (tab.dataset.view === 'discover' && view === 'finds');
     tab.classList.toggle('selected', selected);
@@ -942,6 +938,11 @@ function renderView() {
   $('search-dock').replaceChildren();
   $('search-dock').hidden = true;
   document.body.dataset.view = playlist ? 'playlist' : view;
+  const hero = document.querySelector('.hero');
+  if (playlist) {
+    const artwork = artKey(playlist.id) & 7;
+    hero.style.setProperty('--panorama', 'var(--horizon-' + artwork + ')');
+  } else hero.style.removeProperty('--panorama');
   document.body.classList.toggle('has-sound-card', view === 'discover' && Boolean(daily?.sound?.length));
   document.body.classList.remove('is-filtering', 'show-results');
   if (view === 'playlists') {
@@ -953,7 +954,7 @@ function renderView() {
     return;
   }
   if (view === 'imports') {
-    $('summary').textContent = 'Check progress and choose matches for shared links.';
+    $('summary').textContent = 'Downloads and shared links';
     renderJobs();
     return;
   }
@@ -967,7 +968,7 @@ function renderView() {
     localMix.lastChild.append(button('Play my mix', playPersonalMix, 'primary'), button('Create instant mix', () => instantMix()));
     const updateSound = daily?.sound?.length ? soundCard(localMix, daily.sound) : null;
     if (tracks.length || updateSound) $('body').append(localMix);
-    const search = form('Song and artist', 'Search for a song or artist', 'Search', query => searchInto(query, results));
+    const search = form('Song and artist', 'Song or artist', 'Search', query => searchInto(query, results));
     const controls = node('div', undefined, 'card discovery-panel');
     const review = button('Review suggestions', () => searchInto(null, results));
     const status = node('p');
@@ -988,7 +989,7 @@ function renderView() {
     const stop = button('Stop batch', async () => {
       daily = await api('discovery/cancel', 'POST', {}); updateDaily();
     });
-    const direction = node('p', '', 'muted');
+    const direction = node('p', '', 'muted discovery-direction');
     const seedSummary = node('p', '', 'discovery-seed muted');
     const unheard = button('Play unheard finds', async () => {
       await refresh();
@@ -1041,10 +1042,12 @@ function renderView() {
       finds.append(unheard, button('View Daily Finds', () => navigate('finds')));
       const configure = node('div', undefined, 'actions');
       configure.append(button('Discovery settings', discoverySettings), button('Exclusions', discoveryExclusions), button('How it works', discoveryHelp, 'quiet'));
-      const explanation = node('small', 'Discover Now downloads a batch. Review suggestions lets you choose first.');
+      const explanation = node('small', 'Discover Now saves songs automatically. Review suggestions to choose them yourself.');
       const automatic = node('div', undefined, 'auto-row');
       automatic.append(status, toggle);
-      controls.append(node('strong', 'Online discovery'), direction, seedSummary, actions, explanation, runStatus, finds, configure, automatic);
+      const online = node('strong', 'Online discovery', 'discovery-title');
+      online.prepend(icon('compass'));
+      controls.append(online, direction, seedSummary, actions, explanation, runStatus, finds, configure, automatic);
       updateDaily();
       updateDailyControls = updateDaily;
       $('body').append(controls);
@@ -1366,6 +1369,11 @@ const playerPalettes = [
   ['#653456','#ffcca4'], ['#184d53','#8df3dc'], ['#50396e','#ecc6ff'], ['#343e68','#ffceb8'],
   ['#164941','#c3f8ac'], ['#652740','#ffbf98'], ['#21396b','#b3e7ff'], ['#59364a','#ffdbac']
 ];
+function artKey(id) {
+  let key = 0;
+  for (let i = 0; i < id.length; i++) key = (Math.imul(key,31) + id.charCodeAt(i)) | 0;
+  return key >>> 0;
+}
 function playerTitle(track) {
   const title = track?.title?.trim() || '', artist = track?.artist?.trim();
   if (!artist || title.slice(0,artist.length).toLowerCase() !== artist.toLowerCase()) return title;
@@ -1379,6 +1387,7 @@ function playerArt(element, track) {
   if (element.dataset.coverId === id) return;
   element.dataset.coverId = id;
   element.replaceChildren();
+  element.style.setProperty('--sleeve','var(--horizon-' + (artKey(id) & 7) + ')');
   element.classList.remove('embedded');
   element.setAttribute('aria-hidden','true');
   const root = document.documentElement;
@@ -1387,9 +1396,8 @@ function playerArt(element, track) {
     for (const name of ['--scene','--scene-tone','--scene-accent']) root.style.removeProperty(name);
     return;
   }
-  let key = 0;
-  for (let i = 0; i < id.length; i++) key = (Math.imul(key,31) + id.charCodeAt(i)) | 0;
-  const url = '/art/' + (key >>> 0).toString(16);
+  const key = artKey(id);
+  const url = '/art/' + key.toString(16);
   const [tone,accent] = playerPalettes[key & 7];
   root.style.setProperty('--scene-tone', tone);
   root.style.setProperty('--scene-accent', accent);
@@ -1410,9 +1418,7 @@ function coverArt(element, track) {
   if (element.dataset.coverId === id) return;
   element.dataset.coverId = id;
   element.classList.remove('embedded');
-  let hue = 2166136261;
-  for (const character of id) hue = Math.imul(hue ^ character.charCodeAt(0), 16777619);
-  element.style.setProperty('--art-hue', (hue >>> 0) % 360 + 'deg');
+  element.style.setProperty('--sleeve', 'var(--horizon-' + (artKey(id) & 7) + ')');
   element.textContent = '';
   element.setAttribute('aria-hidden', 'true');
   if (!id || track.source !== 'local' || missingCovers.has(id) || !/^[a-zA-Z0-9_-]+$/.test(id)
@@ -1434,12 +1440,13 @@ function row(track, play) {
   item.dataset.trackId = track.id;
   item.classList.toggle('playing', current === track.id);
   const song = button('', play, 'song', 'Play ' + track.title);
+  song.setAttribute('aria-description', track.artist + (track.duration ? ' · ' + time(track.duration) : ''));
   const caption = node('span');
   const detail = [track.artist];
   if (track.duration) detail.push(time(track.duration));
   if (view === 'library' && browseBy === 'album' && track.album) detail.push(track.album);
   if (view === 'finds') detail.push(track.discovered_on);
-  caption.append(node('strong', track.title), node('small', detail.join(' · ')));
+  caption.append(node('strong', playerTitle(track) || track.title), node('small', detail.join(' · ')));
   const cover = node('span', '', 'cover');
   coverArt(cover, track);
   song.append(cover, caption);
@@ -1596,7 +1603,19 @@ function trackMenu(track) {
     await refresh();
   }));
   options.lastChild.className = 'quiet danger';
-  modal(track.title, options);
+  const marks = new Map([
+    ['Play next','next'], ['Add to end of queue','queueEnd'], ['Loop this song','repeat'],
+    ['Add to playlist…','playlist'], ['Go to artist','singer'], ['Go to album','disc'],
+    ['Edit details','pencil'], ['Instant mix from this song','spark'], ['Find studio version','search'],
+    ['Delete from library','remove'], ['Remove from this playlist','remove'],
+    ['Keep replacement','check'], ['Undo replacement','refresh']
+  ]);
+  for (const control of options.querySelectorAll('button')) {
+    const label = control.textContent;
+    const symbol = marks.get(label) || (label.startsWith('Discover from') ? 'compass' : 'blocked');
+    control.prepend(icon(symbol));
+  }
+  modal(playerTitle(track) || track.title, options);
 }
 
 function choosePlaylist(trackOrIds) {
@@ -1958,11 +1977,16 @@ function addMusic() {
     status.id = 'audio-import-status';
     status.setAttribute('role', 'status');
   } else label.append(upload);
-  const content = node('div', undefined, 'stack');
+  const content = node('div', undefined, 'stack add-music');
   content.append(form('Music link', 'Paste a song link', 'Import link', url => importLink(url)),
     node('small', 'YouTube, Spotify tracks and SoundCloud. Spotify links let you choose a YouTube recording.'),
     label, status);
-  if (native) content.append(button('Transfer & backup', transferMusic, 'primary'), node('small', 'Bring your Termux library here, or save a backup of this app.'));
+  if (native) {
+    const transfer = button('Transfer & backup', transferMusic);
+    transfer.prepend(icon('refresh'));
+    label.querySelector('button').prepend(icon('download'));
+    content.append(transfer, node('small', 'Move your Termux library here or back up Muso.'));
+  }
   const storage = node('small', '', 'storage-note');
   content.append(storage);
   modal('Add music', content);
@@ -2222,8 +2246,10 @@ function matchDialog(job) {
 function renderJobs() {
   const body = $('body');
   if (!jobs.length) {
-    const empty = node('div', undefined, 'empty');
-    empty.append(node('p','Shared links and downloads will appear here.'),button('Add a link', addMusic, 'primary'));
+    const empty = node('div', undefined, 'empty import-welcome');
+    empty.append(icon('download'), node('strong','No imports yet'),
+      node('p','Add audio from your phone or paste a song link. You can follow each import here.'),
+      button('Add music', addMusic, 'primary', 'Start an import'));
     body.replaceChildren(empty);
     return;
   }
@@ -2797,7 +2823,7 @@ function newPlaylist() { modal('New playlist', form('Playlist name', 'Playlist n
   await refresh();
 })); }
 $('new-playlist').onclick = newPlaylist;
-for (const tab of document.querySelectorAll('[data-view]')) tab.onclick = () => navigate(tab.dataset.view);
+for (const tab of document.querySelectorAll('nav button[data-view]')) tab.onclick = () => navigate(tab.dataset.view);
 $('play').onclick = toggle;
 $('next').onclick = () => advance();
 $('prev').onclick = previous;

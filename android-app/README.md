@@ -1,6 +1,14 @@
-# Muso Android 11.2.0
+# Muso Android 11.4.0
 
 This APK bundles the existing Muso interface and Flask library logic in the app with Chaquopy. Requests run in process: **no Termux, localhost server, port, shell or separate installation is required**. Native Media3 ExoPlayer and a MediaSessionService own audio playback, the queue, media notification, Bluetooth transport, audio focus, headphones disconnect handling, sleep timers and listening counts. Closing/recreating the screen does not own or stop music.
+
+## What's new in 11.4.0
+
+The main screens and controls now use the player's landscape style. Eight locally drawn panoramas supply banners and fallback thumbnails throughout the app. The same playlist keeps its illustration when opened or renamed. Existing embedded local artwork still takes priority. Search stays close to the top and the layout adapts to shorter screens and the on-screen keyboard.
+
+## What's new in 11.3.0
+
+Personal builds can include an optional listening profile. Discover lets you adjust its influence on mixes, suggestions and autoplay, or switch to Muso listening history alone. Personal profiles are kept out of this repository.
 
 ## What's new in 11.2.0
 

@@ -3,13 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#131518">
+<meta name="theme-color" content="#101218">
 <link rel="manifest" href="/static/manifest.webmanifest">
 <link rel="icon" href="/static/icon-192.png">
 <link rel="apple-touch-icon" href="/static/icon-192.png">
 <meta name="muso-token" content="{{ token }}">
 <title>Muso · Your music library</title>
 <link rel="stylesheet" href="/static/style.css">
+<script defer src="/static/horizons.js"></script>
 <script defer src="/static/sound.js"></script>
 <script defer src="/static/mixes.js"></script>
 <script defer src="/static/app.js"></script>
@@ -17,10 +18,10 @@
 <body>
 <a class="skip-link" href="#heading">Skip to music</a>
 <aside>
-  <div class="brand"><span class="logo" aria-hidden="true">≋</span>Muso<span class="brand-note">A little more you.</span></div>
+  <div class="brand"><span class="logo" aria-hidden="true"></span>Muso<span class="brand-note">A little more you.</span></div>
   <nav aria-label="Music library">
     <button data-view="library" class="selected" data-icon="library"><span>Library</span></button>
-    <button data-view="discover" data-icon="search"><span>Discover</span></button>
+    <button data-view="discover" data-icon="compass"><span>Discover</span></button>
     <button data-view="playlists" data-icon="playlist"><span>Playlists</span></button>
     <button data-view="liked" data-icon="heart"><span>Liked songs</span></button>
     <button data-view="recap" data-icon="recap"><span>Recap</span></button>
@@ -30,9 +31,9 @@
   <button id="new-playlist" class="quiet">＋ New playlist</button>
 </aside>
 <main>
-  <header><div class="phone-brand"><span class="logo" aria-hidden="true">≋</span><div><strong>Muso</strong><span id="status" role="status">Connecting to Muso…</span></div></div><div class="actions"><button id="refresh-library" aria-label="Refresh" title="Refresh library" data-icon="refresh" class="icon-only"></button><button id="install" aria-label="Install app" title="Install app" data-icon="install" class="icon-only"></button><button id="add" class="primary" data-icon="plus">Add music</button></div></header>
+  <header><div class="phone-brand"><span class="logo" aria-hidden="true"></span><div><strong>Muso</strong><span id="status" role="status">Connecting to Muso…</span></div></div><div class="actions"><button id="refresh-library" aria-label="Refresh" title="Refresh library" data-icon="refresh" class="icon-only"></button><button id="install" aria-label="Install app" title="Install app" data-icon="install" class="icon-only"></button><button id="add" class="primary" data-icon="plus">Add music</button></div></header>
   <section id="search-dock" aria-label="Search music" hidden></section>
-  <section class="hero"><div><p id="eyebrow">MADE OF YOUR FAVOURITES</p><h1 id="heading" tabindex="-1">Library</h1><div id="summary"></div></div><div class="record" aria-hidden="true"></div></section>
+  <section class="hero"><div><p id="eyebrow">MADE OF YOUR FAVOURITES</p><h1 id="heading" tabindex="-1">Library</h1><div id="summary"></div></div></section>
   <section id="body" aria-label="Current view"><div class="empty">Connecting to your music…</div></section>
 </main>
 <footer>

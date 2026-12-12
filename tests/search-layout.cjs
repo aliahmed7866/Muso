@@ -25,6 +25,33 @@ const path = require('node:path');
       await page.screenshot({path:path.join(process.env.MUSO_TEST_SCREENSHOT_DIR,name+'.png')});
     };
     await page.goto(url); await page.waitForSelector('.track');
+    // Every palette should decode without any remote artwork. Library,
+    // song sheet and playlist should use the same print for the same id.
+    const art = await page.evaluate(async () => {
+      const root = getComputedStyle(document.documentElement);
+      const urls = Array.from({length:8},(_,i)=>root.getPropertyValue('--horizon-'+i).trim());
+      await Promise.all(urls.map(async value => {
+        const image = new Image();
+        image.src = JSON.parse(value.slice(4,-1));
+        if (!image.src.startsWith('data:image/svg+xml,')) throw Error('Artwork must be local');
+        await image.decode();
+        if (image.naturalWidth !== 720 || image.naturalHeight !== 240) throw Error('Panorama dimensions');
+      }));
+      return new Set(urls).size;
+    });
+    assert.equal(art,8);
+    const printOf = locator => locator.evaluate(node=>getComputedStyle(node).backgroundImage.match(/url\(.+\)/)?.[0]);
+    const coverPrint = await printOf(page.locator('.track .cover').first());
+    assert.ok(coverPrint);
+    await page.locator('.track button[aria-label^="Options for"]').first().click();
+    assert.ok(await printOf(page.locator('.dialog-head'))===coverPrint,'Options keep the song print');
+    await button('Close').click();
+    await button('Playlists').click();
+    const tile=page.locator('.playlist-card').first();
+    const listPrint=await printOf(tile.locator('.cover'));
+    await tile.click();
+    assert.ok(listPrint && await printOf(page.locator('.hero'))===listPrint,'Playlist keeps its print');
+    await button('Library').click();
     for(const [width,height] of [[320,568],[390,640],[390,844],[720,844],[1280,900]]) {
       await page.setViewportSize({width,height}); await page.evaluate(()=>scrollTo(0,0));
       const search=await page.getByRole('searchbox').boundingBox();
