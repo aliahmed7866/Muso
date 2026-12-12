@@ -316,7 +316,11 @@ async function until(predicate) {
     await fetch(url+'/api/tracks/1/played', {method:'POST', headers:{'X-Muso-Token':token}});
     await w.testRefresh();
     assert.deepEqual(findTitles(), ['Dawn']);
-    await click('Discover'); await click('Play unheard finds');
+    await click('Discover');
+    const beforeUnheard = calls.length;
+    await click('Play unheard finds');
+    // Allow the library refresh and native prune to finish before checking the new queue.
+    await until(() => calls.slice(beforeUnheard).some(call => call.op === 'load'));
     assert.deepEqual([...state.ids], ['3']);
     await fetch(url+'/api/tracks/3/played', {method:'POST', headers:{'X-Muso-Token':token}});
     await w.testRefresh();
