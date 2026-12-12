@@ -150,14 +150,24 @@ class AndroidPlayerTest {
         ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand("screencap -p /sdcard/Download/muso-$name.png")).use { it.readBytes() }
     }
     // Capture the OS-rendered card only on the disposable CI emulator.
-    private fun captureSystemPlayer() {
+    private fun captureSystemPlayer(controller: MediaController, title: String) {
         if (InstrumentationRegistry.getArguments().getString("captureShade") != "true") return
         fun shell(line: String) {
             ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(line)).use { it.readBytes() }
         }
         try {
+            // The session can publish metadata while playback is still buffering.
+            waitFor { main { controller.isPlaying && controller.currentPosition >= 2000 } }
             shell("cmd statusbar expand-notifications")
-            Thread.sleep(1200)
+            // SystemUI inflates the media card asynchronously on the first song.
+            val deadline = android.os.SystemClock.elapsedRealtime() + 6000
+            while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                Thread.sleep(300)
+                val root = instrumentation.uiAutomation.rootInActiveWindow ?: continue
+                if (root.packageName == "com.android.systemui" &&
+                    root.findAccessibilityNodeInfosByText(title).isNotEmpty()) break
+            }
+            Thread.sleep(600)
             shell("screencap -p /sdcard/Download/muso-media-card.png")
         } finally {
             shell("cmd statusbar collapse")
@@ -341,7 +351,7 @@ class AndroidPlayerTest {
             waitFor({ "Expected a cleaned title and artwork in Android's media session" }) { platformArt("Khat") }
             assertEquals(MusoArtwork.uri(id2), main { controller.mediaMetadata.artworkUri })
             assertNull(main { controller.getMediaItemAt(0).mediaMetadata.artworkData })
-            captureSystemPlayer()
+            captureSystemPlayer(controller, "Khat")
             command(JSONObject().put("op", "pause"))
             checkKeyboardSearch(scenario)
             assertFalse(state().getBoolean("autoContinue"))
