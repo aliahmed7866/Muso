@@ -978,7 +978,7 @@ function starterMixCard(state) {
     $('body').append(card);
     return;
   }
-  card.setAttribute('aria-label', 'Starter mix');
+  card.setAttribute('aria-label', 'Your first mix');
   const message = node('p', '', 'starter-message');
   message.setAttribute('role','status');
   const actions = node('div',undefined,'starter-actions');
@@ -1008,12 +1008,12 @@ function starterMixCard(state) {
   }
   const download = button('Try again', () => choose('download'), 'primary');
   download.prepend(icon('download'));
-  const title = node('strong',left ? 'Starter mix' : 'Your mix is ready');
+  const title = node('strong',left ? 'Your first mix' : 'Your mix is ready');
   const count = node('span', manual.added + ' of ' + starter.target + ' saved');
   const top = node('div', undefined, 'starter-progress');
   top.append(title,count);
   const bar = node('progress');
-  bar.setAttribute('aria-label','Starter songs saved');
+  bar.setAttribute('aria-label','Songs saved to your first mix');
   bar.max = starter.target;
   bar.value = manual.added;
   card.append(top,bar);

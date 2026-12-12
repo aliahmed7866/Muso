@@ -691,11 +691,11 @@ def create_app(data_dir=None):
             action = data.get('action')
             if action == 'dismiss':
                 if running:
-                    store.stop_discovery(db, 'Starter mix stopped. Your saved songs are still available.')
+                    store.stop_discovery(db, 'Download stopped. Your saved songs are still available.')
                 db.execute("INSERT OR REPLACE INTO preferences VALUES ('starter_mix','')")
                 return jsonify(store.discovery_status(db))
             if action not in ('download', 'save'):
-                abort(400, 'Choose whether to download a starter mix.')
+                abort(400, 'Choose whether to download your first mix.')
             if running:
                 return jsonify(status), 202
             styles = data.get('styles')
@@ -718,7 +718,7 @@ def create_app(data_dir=None):
                 return jsonify(store.discovery_status(db))
             # Retry only the unsaved part, including after re-opening the app.
             if request_state['added'] >= STARTER_SIZE:
-                abort(409, 'Your starter mix is complete.')
+                abort(409, 'Your first mix is complete.')
             token = uuid.uuid4().hex
             db.executemany("INSERT OR REPLACE INTO preferences VALUES (?,?)", [
                 ('discovery_seed', ''), ('discovery_token', token),

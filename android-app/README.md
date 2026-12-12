@@ -1,6 +1,10 @@
-# Muso Android 12.0
+# Muso Android 12.1
 
 This APK bundles the existing Muso interface and Flask library logic in the app with Chaquopy. Requests run in process: **no Termux, localhost server, port, shell or separate installation is required**. Native Media3 ExoPlayer and a MediaSessionService own audio playback, the queue, media notification, Bluetooth transport, audio focus, headphones disconnect handling, sleep timers and listening counts. Closing/recreating the screen does not own or stop music.
+
+## Muso 12.1.0
+
+Both editions display **Muso** in the launcher, app settings and system UI. Each keeps its original package ID and takes updates from its own signing certificate. The new vinyl icon uses the same note cutout in the adaptive launcher icon, themed icon, static splash and app header.
 
 ## Music taste in 12.0.0
 
@@ -10,7 +14,7 @@ On an empty first launch, both editions offer 18 genres. Choose up to six, then 
 
 Existing listeners can open **Discover → Music taste** to edit preferences. A normal update keeps the existing library and does not repeat setup. Library search now defaults to Best match, highlights matching text and offers a direct route to online search for missing songs. Automatic playback transitions no longer put a banner over the list.
 
-## Muso Starter
+## Building the shareable APK
 
 Build with `gradle :app:assemblePhoneRelease -PmusoStarter=true` from this directory. Android builds on GitHub branches ending in `-starter` also select this edition. The resulting app installs separately as `app.muso.player.starter`. Sign the release APK without adding any personal profile.
 

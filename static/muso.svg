@@ -1,14 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="14 14 80 80" width="80" height="80">
   <defs>
-    <linearGradient id="dusk" x1="0" y1="0" x2="1" y2="1">
-      <stop stop-color="#322346"/><stop offset="1" stop-color="#15152e"/>
-    </linearGradient>
-    <linearGradient id="peaks" gradientUnits="userSpaceOnUse" x1="29" y1="44" x2="79" y2="66">
-      <stop stop-color="#ffd19b"/><stop offset=".46" stop-color="#ff8792"/><stop offset="1" stop-color="#c199ff"/>
+    <linearGradient id="coral" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#ffdf99"/>
+      <stop offset=".54" stop-color="#ff996a"/>
+      <stop offset="1" stop-color="#ff5d72"/>
     </linearGradient>
   </defs>
-  <path fill="url(#dusk)" d="M0 0H108V108H0Z"/>
-  <path fill="#ffe2a6" d="M54,30 A6,6 0 1,1 54,42 A6,6 0 1,1 54,30 Z"/>
-  <path fill="none" stroke="url(#peaks)" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" d="M28,65 C37,65 34,43 41,43 C47,43 48,63 54,63 C60,63 61,43 67,43 C74,43 71,65 80,65"/>
-  <path fill="#ed9cc2" d="M36,75 C48,63 58,81 73,70 C63,86 46,70 36,77 Q34,77 36,75 Z"/>
+  <path fill="url(#coral)" d="M14 14H94V94H14Z"/>
+  <path fill="#161421" fill-rule="evenodd" d="M54,23a31,31 0 1,0 0,62a31,31 0 1,0 0,-62Z M30,53 A24,24 0 0,1 45,32 A1.75,1.75 0 0,1 46.3,35.25 A20.5,20.5 0 0,0 33.5,53 A1.75,1.75 0 0,1 30,53Z M78,55 A24,24 0 0,1 63,76 A1.75,1.75 0 0,1 61.7,72.75 A20.5,20.5 0 0,0 74.5,55 A1.75,1.75 0 0,1 78,55Z M51.6,52 L53.75,41 Q54.25,38 57.25,37 L68,34 Q72.5,32.75 71.5,37 L70.5,42 Q70,44 67.5,44.75 L61.5,46.5 L57.9,64.75 A11.5,11.5 0 1,1 51.6,52Z"/>
 </svg>

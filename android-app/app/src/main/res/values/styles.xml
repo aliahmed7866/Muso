@@ -1,12 +1,10 @@
 <resources>
     <color name="icon_background">#101218</color>
     <color name="muso_peach">#FFCCA4</color>
-    <color name="muso_sun">#FFE2A6</color>
-    <color name="muso_reflection">#ED9CC2</color>
-    <!-- Shared geometry for the adaptive icon and the centred launch mark. -->
-    <string name="muso_sun_path" translatable="false">M54,30 A6,6 0 1,1 54,42 A6,6 0 1,1 54,30 Z</string>
-    <string name="muso_ridge_path" translatable="false">M28,65 C37,65 34,43 41,43 C47,43 48,63 54,63 C60,63 61,43 67,43 C74,43 71,65 80,65</string>
-    <string name="muso_reflection_path" translatable="false">M36,75 C48,63 58,81 73,70 C63,86 46,70 36,77 Q34,77 36,75 Z</string>
+    <color name="vinyl_ink">#161421</color>
+    <!-- Shared by the adaptive foreground, themed icon and centred splash.
+         The grooves and note are transparent so they also work in one colour. -->
+    <string name="vinyl_path" translatable="false">M54,23a31,31 0 1,0 0,62a31,31 0 1,0 0,-62Z M30,53 A24,24 0 0,1 45,32 A1.75,1.75 0 0,1 46.3,35.25 A20.5,20.5 0 0,0 33.5,53 A1.75,1.75 0 0,1 30,53Z M78,55 A24,24 0 0,1 63,76 A1.75,1.75 0 0,1 61.7,72.75 A20.5,20.5 0 0,0 74.5,55 A1.75,1.75 0 0,1 78,55Z M51.6,52 L53.75,41 Q54.25,38 57.25,37 L68,34 Q72.5,32.75 71.5,37 L70.5,42 Q70,44 67.5,44.75 L61.5,46.5 L57.9,64.75 A11.5,11.5 0 1,1 51.6,52Z</string>
     <string name="opening_muso">Opening Muso</string>
     <string name="startup_slow">Muso is taking longer than usual to open. You can wait or try again.</string>
     <string name="startup_error">Muso couldn’t open your library. Close the app and open it again.</string>

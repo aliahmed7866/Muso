@@ -187,7 +187,6 @@ class AndroidPlayerTest {
     @Test fun staticLaunchMarkIsCentredInBothOrientations() {
         val density = context.resources.displayMetrics.density
         val bg = context.getColor(R.color.icon_background)
-        val sun = context.getColor(R.color.muso_sun)
         val graphic = context.getDrawable(R.drawable.launch_screen)!!
         for ((w, h) in listOf(360 to 740, 740 to 360)) {
             val width = (w * density).toInt()
@@ -198,7 +197,7 @@ class AndroidPlayerTest {
                 graphic.draw(android.graphics.Canvas(frame))
                 val cx = width / 2
                 val cy = height / 2
-                // Scan the painted extent. The opening within the M remains clear.
+                // Scan the outer record and sample its transparent note.
                 val pixels = IntArray(width * height)
                 frame.getPixels(pixels, 0, width, 0, 0, width, height)
                 var left = width
@@ -216,27 +215,36 @@ class AndroidPlayerTest {
                 }
                 assertEquals(cx.toDouble(), (left + right) / 2.0, 2.0)
                 assertEquals(cy.toDouble(), (top + bottom) / 2.0, 2.0 * density)
-                assertTrue(kotlin.math.abs(right - left - 121 * density) <= 4)
-                assertTrue(kotlin.math.abs(bottom - top - 95 * density) <= 4)
-                assertEquals(sun, frame.getPixel(cx, cy - (36 * density).toInt()))
+                assertTrue(kotlin.math.abs(right - left - 124 * density) <= 4)
+                assertTrue(kotlin.math.abs(bottom - top - 124 * density) <= 4)
+                assertNotEquals(bg, frame.getPixel(cx, cy - (36 * density).toInt()))
                 assertEquals(bg, frame.getPixel(cx, cy))
-                assertNotEquals(bg, frame.getPixel(cx, cy + (18 * density).toInt()))
-                assertNotEquals(bg, frame.getPixel(cx, cy + (40 * density).toInt()))
+                assertEquals(bg, frame.getPixel(cx - (14 * density).toInt(), cy + (16 * density).toInt()))
+                assertNotEquals(bg, frame.getPixel(cx, cy + (46 * density).toInt()))
                 assertEquals(bg, frame.getPixel(0, 0))
                 assertEquals(bg, frame.getPixel(width - 1, height - 1))
             } finally { frame.recycle() }
         }
     }
 
-    @Test fun launcherArtFitsAdaptiveMask() {
+    @Test fun launcherNameAndArtMatchBothEditions() {
+        assertEquals("Muso", context.applicationInfo.loadLabel(context.packageManager).toString())
+        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)!!
+        val launcherInfo = context.packageManager.getActivityInfo(launch.component!!, 0)
+        assertEquals("Muso", launcherInfo.loadLabel(context.packageManager).toString())
         val icon = context.getDrawable(R.mipmap.ic_launcher) as android.graphics.drawable.AdaptiveIconDrawable
         val frame = android.graphics.Bitmap.createBitmap(432, 432, android.graphics.Bitmap.Config.ARGB_8888)
         try {
             val foreground = icon.foreground
             foreground.setBounds(0, 0, 432, 432)
             foreground.draw(android.graphics.Canvas(frame))
-            assertEquals(context.getColor(R.color.muso_sun), frame.getPixel(216, 144))
-            assertNotEquals(0, frame.getPixel(216, 252))
+            val ink = context.getColor(R.color.vinyl_ink)
+            assertEquals(ink, frame.getPixel(216, 144))
+            assertEquals(ink, frame.getPixel(216, 308))
+            assertEquals(0, frame.getPixel(216, 216)) // note
+            assertEquals(0, frame.getPixel(188, 248)) // note head
+            assertEquals(0, frame.getPixel(128, 200)) // left groove
+            assertEquals(0, frame.getPixel(304, 232)) // right groove
             for (y in 0 until 432) for (x in 0 until 432) {
                 if ((x-216)*(x-216) + (y-216)*(y-216) > 133*133) assertEquals(0, frame.getPixel(x, y))
             }

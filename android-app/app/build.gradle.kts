@@ -8,7 +8,8 @@ val personalBuild = providers.gradleProperty("musoPersonal").map { it.toBoolean(
 val starterBuild = providers.gradleProperty("musoStarter").map { it.toBoolean() }
     .orElse(providers.environmentVariable("GITHUB_REF_NAME").map { it.endsWith("-starter") })
     .getOrElse(false)
-val appLabel = if (starterBuild) "Muso Starter" else "Muso"
+// The install identity stays separate for updates. Both launchers say Muso.
+val appLabel = "Muso"
 val prepareCore by tasks.registering(Sync::class) {
     from("../..") { include("app.py", "importer.py", "discovery.py", "backup.py", "recordings.py", "taste.py", "presets.py") }
     into(layout.buildDirectory.dir("generated/python"))
@@ -29,8 +30,8 @@ android {
         applicationId = if (starterBuild) "app.muso.player.starter" else if (personalBuild) "app.muso.player.personal" else "app.muso.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "12.0.0"
+        versionCode = 25
+        versionName = "12.1.0"
         manifestPlaceholders["musoAppLabel"] = appLabel
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

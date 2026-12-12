@@ -2,10 +2,7 @@
     android:width="288dp" android:height="288dp"
     android:viewportWidth="144" android:viewportHeight="144">
     <group android:translateX="18" android:translateY="18">
-        <path android:fillColor="@color/muso_sun" android:pathData="@string/muso_sun_path" />
-        <path android:strokeColor="@color/muso_spectrum" android:strokeWidth="8.5"
-            android:strokeLineCap="round" android:strokeLineJoin="round"
-            android:pathData="@string/muso_ridge_path" />
-        <path android:fillColor="@color/muso_reflection" android:pathData="@string/muso_reflection_path" />
+        <path android:fillColor="@color/muso_spectrum" android:fillType="evenOdd"
+            android:pathData="@string/vinyl_path" />
     </group>
 </vector>
