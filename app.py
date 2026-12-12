@@ -2,6 +2,7 @@
 from errno import EADDRINUSE
 import fcntl
 import hashlib
+from functools import lru_cache
 import json
 import logging
 import os
@@ -21,6 +22,7 @@ from werkzeug.exceptions import HTTPException
 import mutagen
 import importer
 import discovery
+from backup import smart_rules
 
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS tracks (
@@ -28,6 +30,8 @@ CREATE TABLE IF NOT EXISTS tracks (
  duration REAL NOT NULL DEFAULT 0, filename TEXT NOT NULL, source TEXT NOT NULL,
  source_url TEXT UNIQUE, fingerprint TEXT UNIQUE, liked INTEGER NOT NULL DEFAULT 0,
  plays INTEGER NOT NULL DEFAULT 0, last_played REAL, created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS smart_playlists (
+ id TEXT PRIMARY KEY, name TEXT NOT NULL, rules TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS playlists (id TEXT PRIMARY KEY, name TEXT NOT NULL, created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS playlist_tracks (
  playlist_id TEXT REFERENCES playlists(id) ON DELETE CASCADE,
@@ -58,10 +62,34 @@ CREATE TABLE IF NOT EXISTS listening_events (
  id INTEGER PRIMARY KEY, track_id TEXT NOT NULL, title TEXT NOT NULL,
  artist TEXT NOT NULL, played_at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS listening_events_month ON listening_events(played_at);
+CREATE INDEX IF NOT EXISTS listening_track_time ON listening_events(track_id,played_at);
 CREATE TABLE IF NOT EXISTS discovery_requests (
  id INTEGER PRIMARY KEY CHECK (id=1), status TEXT NOT NULL,
  added INTEGER NOT NULL DEFAULT 0, message TEXT NOT NULL DEFAULT '');
 '''
+
+
+@lru_cache(maxsize=12)
+def embedded_cover(path, modified_ns):
+    """Bound cache memory. A file without readable tags keeps its generated sleeve."""
+    try:
+        media = mutagen.File(path)
+        tags = getattr(media, 'tags', None) or {}
+        pictures = getattr(media, 'pictures', [])
+        if not pictures and hasattr(tags, 'getall'):
+            pictures = tags.getall('APIC')
+        if pictures:
+            cover = next((p for p in pictures if p.type == 3), pictures[0]).data
+        else:
+            cover = (tags.get('covr') or [b''])[0]
+        if not isinstance(cover, bytes) or not 0 < len(cover) <= 1024 * 1024:
+            return None
+        if cover.startswith(b'\xff\xd8\xff'):
+            return bytes(cover), 'image/jpeg'
+        if cover.startswith(b'\x89PNG\r\n\x1a\n'):
+            return bytes(cover), 'image/png'
+    except (mutagen.MutagenError, AttributeError, OSError, TypeError, ValueError, KeyError, IndexError):
+        return None
 
 
 class Store:
@@ -293,7 +321,7 @@ class Store:
                     return True
                 db.execute("UPDATE discovery_requests SET status='failed',message=? WHERE id=1",
                            ((str(exc)[:700] if isinstance(exc, importer.ImportFailure) else
-                             'Discovery failed. Check the Muso server log and try again.'),))
+                             'Discovery stopped unexpectedly. Check your connection and try again.'),))
         return True
 
     def worker(self):
@@ -376,8 +404,11 @@ def create_app(data_dir=None):
         if (not isinstance(ids, list) or len(ids) > 10000
                 or any(not isinstance(item, str) for item in ids) or len(set(ids)) != len(ids)):
             abort(400, 'Expected a list of unique track IDs.')
-        for track_id in ids:
-            track_exists(db, track_id)
+        for offset in range(0, len(ids), 900):
+            batch = ids[offset:offset+900]
+            placeholders = ','.join('?' for _ in batch)
+            if db.execute(f'SELECT count(*) FROM tracks WHERE id IN ({placeholders})', batch).fetchone()[0] != len(batch):
+                abort(404, 'Track not found.')
         db.execute('DELETE FROM playlist_tracks WHERE playlist_id=?', (playlist_id,))
         db.executemany('INSERT INTO playlist_tracks VALUES (?,?,?)',
                        [(playlist_id, track_id, position) for position, track_id in enumerate(ids)])
@@ -397,6 +428,7 @@ def create_app(data_dir=None):
     @app.get('/api/library')
     def library():
         with store.db() as db:
+            db.execute('BEGIN')
             tracks = [dict(r) for r in db.execute("""
                 SELECT t.id,t.title,t.artist,t.album,t.duration,t.source,t.source_url,
                        t.liked,t.plays,t.last_played,t.created,t.genre,t.codec,t.bitrate,
@@ -405,6 +437,7 @@ def create_app(data_dir=None):
                 LEFT JOIN discovery_explanations AS e ON e.track_id=t.id
                 ORDER BY t.created DESC,t.rowid ASC
             """)]
+            last_play = db.execute('SELECT MAX(id) FROM listening_events').fetchone()[0] or 0
             playlists = [dict(r) for r in db.execute('SELECT * FROM playlists ORDER BY created')]
             members = {playlist['id']: [] for playlist in playlists}
             for row in db.execute('SELECT playlist_id,track_id FROM playlist_tracks ORDER BY playlist_id,position'):
@@ -412,7 +445,38 @@ def create_app(data_dir=None):
             for playlist in playlists:
                 playlist['tracks'] = members[playlist['id']]
             discovery_status = store.discovery_status(db)
-        return jsonify(tracks=tracks, playlists=playlists, discovery=discovery_status)
+            smart = [dict(row) for row in db.execute('SELECT * FROM smart_playlists ORDER BY rowid')]
+            for entry in smart:
+                entry['rules'] = json.loads(entry['rules'])
+        return jsonify(tracks=tracks, playlists=playlists, smart=smart, last_play=last_play, discovery=discovery_status)
+
+    @app.post('/api/smart')
+    @app.route('/api/smart/<smart_id>', methods=['PATCH', 'DELETE'])
+    def smart_playlist(smart_id=None):
+        data = body()
+        if request.method != 'DELETE':
+            name = text_field(data, 'name', 80)
+            try:
+                rules = json.dumps(smart_rules(data.get('rules')))
+            except ValueError as exc:
+                abort(400, str(exc))
+        with store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if smart_id is None:
+                if db.execute('SELECT COUNT(*) FROM smart_playlists').fetchone()[0] >= 1000:
+                    abort(400, 'Smart playlist limit reached.')
+                smart_id = 'smart-' + uuid.uuid4().hex
+                db.execute('INSERT INTO smart_playlists(id,name,rules) VALUES (?,?,?)', (smart_id, name, rules))
+                return jsonify(id=smart_id), 201
+            row = db.execute('SELECT revision FROM smart_playlists WHERE id=?', (smart_id,)).fetchone()
+            if not row or type(data.get('revision')) is not int or row[0] != data['revision']:
+                abort(409, 'This playlist changed. Refresh your library and try again.')
+            if request.method == 'DELETE':
+                db.execute('DELETE FROM smart_playlists WHERE id=?', (smart_id,))
+            else:
+                db.execute('UPDATE smart_playlists SET name=?,rules=?,revision=revision+1 WHERE id=?',
+                           (name, rules, smart_id))
+            return jsonify(id=smart_id)
 
     @app.get('/api/discovery')
     def get_discovery():
@@ -461,7 +525,11 @@ def create_app(data_dir=None):
             abort(400, 'Choose an excluded song or artist.')
         with store.db() as db:
             values = (data['kind'], data['value'])
-            db.execute('DELETE FROM discovery_feedback WHERE kind=? AND value=?', values)
+            db.execute('BEGIN IMMEDIATE')
+            changed = db.execute('DELETE FROM discovery_feedback WHERE kind=? AND value=?', values).rowcount
+            if changed:
+                store.stop_discovery(db, 'Exclusions changed. Start a new batch to use them.')
+                db.execute("INSERT OR REPLACE INTO preferences VALUES ('discovery_revision',?)", (uuid.uuid4().hex,))
             db.execute('DELETE FROM discovery_labels WHERE kind=? AND value=?', values)
         return jsonify(ok=True)
 
@@ -531,6 +599,23 @@ def create_app(data_dir=None):
     def stats():
         size = sum(p.stat().st_size for p in store.media.iterdir() if p.is_file())
         return jsonify(bytes=size, free_bytes=shutil.disk_usage(store.root).free, data_dir=str(store.root))
+
+    @app.get('/static/cover-<track_id>.img')
+    def cover(track_id):
+        # The WebView only allows static resource names. Resolve the opaque
+        # track ID through SQLite and never use it as a filesystem path.
+        with store.db() as db:
+            row = track_exists(db, track_id)
+        path = (store.media / row['filename']).resolve()
+        if path.parent != store.media or path.suffix.lower() not in ('.mp3', '.m4a', '.flac', '.wav'):
+            abort(404)
+        try:
+            image = embedded_cover(path, path.stat().st_mtime_ns)
+        except OSError:
+            image = None
+        if not image:
+            abort(404)
+        return app.response_class(image[0], mimetype=image[1], headers={'Cache-Control': 'private, max-age=3600'})
 
     @app.get('/api/tracks/<track_id>/audio')
     def audio(track_id):
@@ -683,14 +768,17 @@ def create_app(data_dir=None):
     @app.get('/api/jobs')
     def jobs():
         with store.db() as db:
-            rows = [dict(r) for r in db.execute("SELECT * FROM jobs WHERE status != 'done' OR created > ? ORDER BY created DESC LIMIT 100", (time.time() - 7 * 86400,))]
+            rows = [dict(r) for r in db.execute("SELECT * FROM jobs WHERE status != 'done' OR created > ? ORDER BY status='done', created DESC LIMIT 100", (time.time() - 7 * 86400,))]
+            last_play = db.execute('SELECT MAX(id) FROM listening_events').fetchone()[0] or 0
         for row in rows:
             row['candidates'] = json.loads(row['candidates'])
-        return jsonify(jobs=rows)
+        return jsonify(jobs=rows, last_play=last_play)
 
     @app.post('/api/import')
     def import_link():
-        provider, url = importer.normalize_link(text_field(body(), 'url', 2000))
+        data = body()
+        provider, url = importer.normalize_link(text_field(data, 'url', 2000))
+        title = text_field(data, 'title') if data.get('title') else ''
         with store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             track = store.saved_source(db, url)
@@ -703,12 +791,22 @@ def create_app(data_dir=None):
             if existing:
                 return jsonify(id=existing['id'], message='This import is already queued or in progress'), 200
             job_id = uuid.uuid4().hex
-            db.execute('INSERT INTO jobs (id,url,provider,status,created,updated) VALUES (?,?,?,?,?,?)', (job_id, url, provider, 'queued', time.time(), time.time()))
+            db.execute('INSERT INTO jobs (id,url,provider,status,title,created,updated) VALUES (?,?,?,?,?,?,?)',
+                       (job_id, url, provider, 'queued', title, time.time(), time.time()))
         return jsonify(id=job_id), 202
+
+    def assert_no_pending(db, job_id, url):
+        if db.execute("""SELECT 1 FROM jobs WHERE id!=? AND (url=? OR selected_url=?)
+                         AND status IN ('queued','working','needs_match')""", (job_id, url, url)).fetchone():
+            abort(409, 'This recording is already in progress. Check Imports.')
 
     @app.post('/api/jobs/<job_id>/retry')
     def retry(job_id):
         with store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            job = db.execute("SELECT * FROM jobs WHERE id=? AND status='failed'", (job_id,)).fetchone()
+            if job:
+                assert_no_pending(db, job_id, job['selected_url'] or job['url'])
             result = db.execute("UPDATE jobs SET status='queued',message='',updated=? WHERE id=? AND status='failed'", (time.time(), job_id))
             if not result.rowcount:
                 abort(409, 'Only failed imports can be retried.')
@@ -716,14 +814,22 @@ def create_app(data_dir=None):
 
     @app.post('/api/jobs/<job_id>/match')
     def match(job_id):
-        provider, url = importer.normalize_link(text_field(body(), 'url', 2000))
+        data = body()
+        provider, url = importer.normalize_link(text_field(data, 'url', 2000))
         if provider != 'youtube':
             abort(400, 'Choose a YouTube recording.')
         with store.db() as db:
             db.execute('BEGIN IMMEDIATE')
-            job = db.execute("SELECT url FROM jobs WHERE id=? AND status='needs_match'", (job_id,)).fetchone()
+            job = db.execute("SELECT * FROM jobs WHERE id=? AND status IN ('needs_match','failed')", (job_id,)).fetchone()
             if not job:
                 abort(409, 'This import is not waiting for a match.')
+            assert_no_pending(db, job_id, url)
+            # Only Spotify is a reference to a different recording. Replacing
+            # a failed direct URL must not make that URL an alias of the new one.
+            if job['provider'] != 'spotify':
+                db.execute("UPDATE jobs SET url=?,provider='youtube',title=? WHERE id=?",
+                           (url, text_field(data, 'title') if data.get('title') else '', job_id))
+                job = dict(url=url)
             existing = store.saved_source(db, url)
             if existing:
                 store.remember_sources(db, existing['id'], job['url'], url)
@@ -731,9 +837,8 @@ def create_app(data_dir=None):
                     UPDATE jobs SET selected_url=?,status='done',track_id=?,title=?,message=?,updated=? WHERE id=?
                 """, (url, existing['id'], existing['title'], 'Already in your library', time.time(), job_id))
                 return jsonify(ok=True, track_id=existing['id'], message='Already in your library')
-            result = db.execute("UPDATE jobs SET selected_url=?,status='queued',updated=? WHERE id=? AND status='needs_match'", (url, time.time(), job_id))
-            if not result.rowcount:
-                abort(409, 'This import is not waiting for a match.')
+            db.execute("UPDATE jobs SET selected_url=?,status='queued',message='',updated=? WHERE id=?",
+                       (url, time.time(), job_id))
         return jsonify(ok=True)
 
     @app.delete('/api/jobs/<job_id>')
@@ -750,12 +855,13 @@ def create_app(data_dir=None):
 
     def search_task(task_id, query):
         try:
-            result = dict(status='done', results=importer.search(query))
+            entries = discovery.run(store, date.today().isoformat(), review=True) if query is None else importer.search(query)
+            result = dict(status='done', results=entries)
         except importer.ImportFailure as exc:
             result = dict(status='failed', error=str(exc)[:700])
         except Exception:
             app.logger.exception('YouTube search failed')
-            result = dict(status='failed', error='Search failed unexpectedly. Check the Muso server log and retry.')
+            result = dict(status='failed', error='Search stopped unexpectedly. Check your connection and try again.')
         try:
             with search_tasks_lock:
                 search_tasks[task_id].update(result, updated=time.monotonic())
@@ -764,7 +870,8 @@ def create_app(data_dir=None):
 
     @app.post('/api/search/tasks')
     def start_search_task():
-        query = text_field(body(), 'query', 160)
+        data = body()
+        query = None if data.get('review') is True else text_field(data, 'query', 160)
         with search_tasks_lock:
             now = time.monotonic()
             for task_id, task in list(search_tasks.items()):

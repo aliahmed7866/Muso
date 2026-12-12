@@ -24,3 +24,23 @@ assert.equal(mix.length,60);assert.equal(new Set(mix.map(t=>t.id)).size,60);
 assert.equal(new Set(mix.map(t=>t.artist)).size,60,'Large libraries spread artists through the mix');
 assert.equal(create(pool,{...fixed,random:()=>0}).length,4,'Zero random draws remain finite');
 console.log('PASS: offline affinity, variety, preference weighting, seed order, empty/single/duplicate inputs and bounded 12,004-song mixing');
+
+const {smart}=require('../static/mixes.js');
+const timed=Array.from({length:40},(_,i)=>song(String(i),{duration:120}));
+timed.push(song('unknown'), song('long',{duration:1500}));
+const commute=create(timed,{...fixed,minutes:15});
+assert.equal(commute.length,7);
+assert.equal(commute.reduce((acc,row)=>acc+row.duration,0),840);
+assert.deepEqual(create(timed,{...fixed,minutes:15,seedId:'long'}),[]);
+assert.equal(create(timed,{...fixed,minutes:15,seedId:'6'})[0].id,'6');
+const library=[
+  song('A',{artist:'Beyoncé',genre:'Pop',liked:true,source:'local',created:now}),
+  song('B',{artist:'Beyoncé',genre:'Pop',liked:true,plays:1,last_played:now-15*86400,source:'local',created:now-60*86400}),
+  song('C',{liked:false,plays:2,last_played:now,source:'youtube',created:now})];
+const choose=rules=>smart(library,rules,now).map(t=>t.id);
+assert.deepEqual(choose({liked:true,query:'pop beyonce',listening:'unheard',added:'week'}),['A']);
+assert.deepEqual(choose({liked:true,listening:'forgotten',source:'local'}),['B']);
+assert.deepEqual(choose({listening:'recent',source:'online'}),['C']);
+assert.deepEqual(choose({order:'popular'}),['C','B','A']);
+assert.deepEqual(library.map(t=>t.id),['A','B','C']);
+console.log('PASS: timed mixes, seeded limits and smart playlist intersections');

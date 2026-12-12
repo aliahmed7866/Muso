@@ -1,6 +1,19 @@
-# Muso Android 10.0 — configurable discovery and comfortable search
+# Muso Android 11.0.0
 
 This APK bundles the existing Muso interface and Flask library logic in the app with Chaquopy. Requests run in process: **no Termux, localhost server, port, shell or separate installation is required**. Native Media3 ExoPlayer and a MediaSessionService own audio playback, the queue, media notification, Bluetooth transport, audio focus, headphones disconnect handling, sleep timers and listening counts. Closing/recreating the screen does not own or stop music.
+
+## What's new in 11.0.0
+
+- **Playlists → Smart playlist** builds a live collection from text, likes, listening history, source and date added. All rules apply together. The editor shows a count, duration and sample before saving. To keep a fixed copy, select the matches and add them to a regular playlist.
+- **Discover → Review suggestions** runs up to four online searches and explains the results. Nothing downloads until you choose Import audio. The results stay available during this session. Review imports appear in the library as ordinary imports. **Discover Now** still downloads a batch into Daily Finds. Automatic discovery remains opt-in.
+- **Discover → Create instant mix** offers 15, 30, 45, 60 or 90 minutes alongside the song-count options. Timed mixes fit whole songs with known lengths, up to 60 recordings. They may finish early. If a seed cannot fit, choose a longer mix or a song count.
+- **Play queue** supports search when four or more songs are waiting. Move a match to the front or remove it without changing the current song. Undo restores the queue until playback advances or another edit replaces that change. Continuous play spaces out artists when the saved library allows.
+- **Imports → Choose another recording** lets you search again or provide a replacement YouTube link after an import fails. Availability and sign-in requirements still depend on the provider.
+- **Song options** puts playback and playlist controls first, with direct links to artist and album views. The player and lists show embedded JPEG or PNG artwork up to 1 MiB in supported MP3, M4A, FLAC and WAV files. Missing covers use a coloured record sleeve.
+- **Transfer & backup** includes smart playlist rules and restores original dates added where available. Legacy portable archives are still supported. Reimporting does not overwrite local rule edits.
+- The phone package is `app.muso.player.personal`, version code 16. The Android player still handles background playback. No new permissions, accounts, paid services or extra runtime dependencies are required.
+
+Run `python -m unittest discover -s tests`, `node tests/mixes.cjs` and `node tests/music-workflows.cjs` for the added checks. The browser suite uses a temporary library and simulated provider results.
 
 ## Fix in 10.0.1
 

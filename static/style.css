@@ -530,3 +530,120 @@ body.keyboard-search main { padding: 0 16px 12px; }
 .discovery-reason { margin: 0; border-left: 3px solid var(--lime); padding: 8px 12px; line-height: 1.5; }
 .discovery-help p { margin: 0; }
 .discovery-help a { display: block; padding-block: 8px; overflow-wrap: anywhere; }
+
+/* Library, album sleeves and transport */
+.phone-brand>.logo, .phone-brand strong { display: none; }
+.phone-brand { min-width: 0; }
+#status { display: block; max-width: none; }
+.cover { overflow: hidden; position: relative; isolation: isolate; }
+.cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
+.cover.embedded { filter: none; background: var(--raised); }
+.cover.embedded img { opacity: 1; }
+.track.playing .cover::after {
+  content: ''; position: absolute; inset: 0;
+  background: linear-gradient(var(--lime),var(--lime)) 33% center / 3px 27% no-repeat,
+    linear-gradient(var(--lime),var(--lime)) 50% center / 3px 49% no-repeat,
+    linear-gradient(var(--lime),var(--lime)) 67% center / 3px 36% no-repeat, #0d131daf;
+}
+.track-credit { display: flex; gap: 12px; align-items: center; overflow-wrap: anywhere; font-weight: 550; }
+.track-options { gap: 8px; }
+.track-options>button, .track-options>.actions button { justify-content: flex-start; text-align: left; font-size: 14px; }
+.track-options>button:nth-of-type(1) { background: var(--lime); color: #18200d; }
+.track-options .music-shortcuts>button { flex: 1; }
+.track-options small { margin-block: 4px 8px; }
+.track-options .group-label { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 14px; }
+.danger { color: #ffb19e; }
+.queue-sheet { gap: 10px; }
+.queue-actions>button { flex: 1; padding-inline: 7px; font-size: 13px; }
+.queue-sheet .continuous-play { padding: 10px 0; border: 0; border-block: 1px solid var(--line); background: none; border-radius: 0; margin: 0; }
+.queue-sheet .continuous-play p { font-size: 12px; }
+.current-in-queue { text-align: left; justify-content: flex-start; color: var(--lime); background: #d6fb780e; overflow-wrap: anywhere; }
+.queue-sheet .ordered-title { padding: 4px 0; }
+.ordered-track .actions { flex-shrink: 0; }
+.queue-sheet .ordered-track .icon { width: 40px; min-width: 40px; flex-basis: 40px; }
+.queue-sheet .ordered-track .ui-icon { color: var(--lime); width: 17px; }
+.smart-editor { grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 14px 10px; }
+.smart-editor>* { min-width: 0; grid-column: 1/-1; }
+.smart-editor label:has(select) { grid-column: auto; }
+.smart-editor select { width: 100%; min-width: 0; padding-inline: 8px; }
+.smart-editor p { font-size: 14px; margin: 0; line-height: 1.5; }
+.smart-save { position: sticky; bottom: -24px; padding: 9px 0 22px; background: #20252b; display: grid; gap: 6px; }
+.smart-save small { color: var(--lime); font-weight: 650; }
+.smart-sample { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 13px; }
+.smart-card .cover .ui-icon { position: absolute; bottom: 7%; right: 7%; width: 34px; height: 34px; padding: 6px; border-radius: 50%; background: #11161bea; color: #fff; }
+.smart-card small { color: var(--lime); }
+.playlist-tools .primary { white-space: nowrap; }
+.discovery-results:empty { display: none; }
+.show-results :is(.hero, .local-mix-card, .discovery-panel) { display: none; }
+.show-results #body { margin-top: 0; }
+.result-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.result-heading strong { letter-spacing: -.02em; font-size: 18px; }
+.discovery-results .card { margin: 0; }
+.match-reason { display: block; line-height: 1.5; margin-block: 8px; }
+.discovery-panel>p, .local-mix-card p, .discovery-results p, .recording p, .import-card { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.discovery-panel :is(p,small):empty { display: none; }
+.discovery-panel>strong, .local-mix-card>strong { font-size: 18px; letter-spacing: -.03em; }
+.local-mix-card { border-color: #384e48; background: linear-gradient(114deg,#1c302b,#1e262b); }
+.discovery-panel>small { display: block; margin: 10px 0 14px; line-height: 1.5; }
+.discovery-panel .actions { gap: 8px; margin-top: 10px; }
+.finds-actions { padding-top: 12px; border-top: 1px solid var(--line); }
+.finds-actions button:first-child { color: var(--lime); }
+.auto-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 14px; border-top: 1px solid var(--line); padding-top: 14px; }
+.auto-row p { flex: 1 1 100px; font-size: 13px; color: var(--muted); margin: 0; }
+.auto-row button { padding-inline: 10px; font-size: 13px; }
+.import-card p { overflow-wrap: anywhere; font-weight: 600; }
+.import-card>small:first-child { color: var(--lime); }
+.import-card.job-failed>small:first-child { color: #ffb19e; }
+.import-card.job-needs_match>small:first-child { color: var(--purple); }
+.recording strong { overflow-wrap: anywhere; }
+.recording a { padding-block: 12px; font-size: 13px; }
+@media (max-width:720px) {
+  body:not(.keyboard-search) aside { padding: 0; }
+  .brand { display: none; }
+  body:not(.keyboard-search) main { padding-top: 16px; }
+  .phone-brand { display: flex; gap: 9px; align-items: center; }
+  .phone-brand strong { display: block; font-size: 22px; letter-spacing: -.05em; line-height: 1.2; }
+  .phone-brand .logo { display: grid; width: 36px; height: 36px; flex-shrink: 0; }
+  #status { font-size: 10px; }
+  header { margin-bottom: 8px; gap: 2px; }
+  #search-dock { padding-bottom: 10px; }
+  .hero { min-height: 80px; padding: 13px 16px; background: linear-gradient(108deg,#232e28,#232b30 70%,#313046); border-color: #38453d; }
+  .hero h1 { font-size: 26px; }
+  .hero p { display: none; }
+  .record { opacity: .76; right: -8px; width: 100px; }
+  .hero>div:first-child { max-width: 74%; }
+  #summary { font-size: 12px; line-height: 1.4; }
+  #body { margin-top: 10px; }
+  .mix-shelf { margin-bottom: 7px; padding-bottom: 6px; grid-template-columns: repeat(4,minmax(154px,1fr)); }
+  .mix-card { align-content: center; min-height: 60px; padding: 9px; }
+  .mix-card .mix-count { font-size: 11px; }
+  .browse-modes { margin-bottom: 10px; }
+  .results-count { margin: 11px 0 3px; font-size: 12px; }
+  .track { padding-block: 7px; }
+  .song small, .now small { font-size: 12px; }
+  .song strong { font-size: 15px; }
+  .now strong { font-size: 14px; }
+  footer .controls #next, footer .controls .play, footer #queue { min-width: 44px; width: 44px; }
+  .playlist-tools { gap: 6px; }
+  .playlist-tools button, .playlist-tools select { flex: 1 1 45%; font-size: 13px; padding-inline: 6px; min-height: 44px; }
+  .discovery-panel, .local-mix-card, .recording, .import-card { padding: 15px; }
+  .discovery-panel button, .local-mix-card button, .recording button, .import-card button { font-size: 13px; padding-inline: 9px; }
+  .discovery-actions button, .finds-actions button, .local-mix-card button { flex: 1 1 auto; }
+  .discovery-panel .actions:not(.discovery-actions,.finds-actions)>button { padding-inline: 7px; font-size: 12px; }
+  .dialog-head { margin-bottom: 12px; }
+  .now-playing .actions button { font-size: 12px; }
+  .queue-sheet .ordered-title { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .queue-sheet .ordered-title small { display: block; overflow: hidden; text-overflow: ellipsis; }
+  .hero h1, .dialog-head h2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+}
+@media (max-width:360px) {
+  .phone-brand { gap: 6px; }
+  .phone-brand .logo { width: 29px; height: 29px; font-size: 22px; }
+  .phone-brand strong { font-size: 19px; }
+  .phone-brand #status { font-size: 9px; }
+  header .primary { padding-inline: 8px; }
+  header .primary .ui-icon { display: none; }
+  .queue-sheet .ordered-track .icon { width: 36px; min-width: 36px; flex-basis: 36px; padding-inline: 6px; }
+  .smart-editor label:has(select) { grid-column: 1/-1; }
+  .track-options .music-shortcuts>button { padding-inline: 8px; }
+}

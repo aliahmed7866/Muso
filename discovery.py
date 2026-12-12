@@ -48,7 +48,7 @@ def same_recording(db, metadata):
     title = metadata.get('title') or ''
     artist = metadata.get('artist') or ''
     duration = float(metadata.get('duration') or 0)
-    if not title.strip() or not artist.strip() or duration < 30:
+    if not title.strip() or not artist.strip() or duration < 30 or not math.isfinite(duration):
         return None
     if key(artist_name(artist)) in ('unknownartist', 'youtube', 'variousartists'):
         return None
@@ -160,8 +160,11 @@ def allowed_version(title, duration, config):
 
 def candidate(entry, config=None):
     config = config or DEFAULT_SETTINGS
-    title, artist = entry['title'], entry['artist']
-    if not allowed_style(entry, config) or not allowed_version(title, entry['duration'], config):
+    title, artist = entry.get('title'), entry.get('artist')
+    if not isinstance(title, str) or not isinstance(artist, str) or not entry.get('url'):
+        return None
+    if (not isinstance(entry.get('duration'), (float, int)) or not allowed_style(entry, config)
+            or not allowed_version(title, entry['duration'], config)):
         return None
     topic = artist.casefold().endswith(' - topic')
     official = bool(re.search(r'\bofficial (?:audio|music video)\b', title, re.I))
@@ -240,12 +243,13 @@ def cached_search(store, query):
     return store.discovery_cache[query][1]
 
 
-def run(store, day, manual=False, context=None):
+def run(store, day, manual=False, context=None, *, review=False):
+    # Review is a read-only, user-initiated search. No job, quota or audio writes.
     with store.db() as db:
         # Settings and their revision must come from the same SQLite snapshot.
         db.execute('BEGIN')
         context = context or store.discovery_status(db)
-        if not store.can_discover(store.discovery_status(db), manual, context):
+        if not review and not store.can_discover(store.discovery_status(db), manual, context):
             return
         config = context['settings']
         seeds = seeds_for(db, config)
@@ -270,6 +274,10 @@ def run(store, day, manual=False, context=None):
     blocked_artists = {value for kind, value in feedback if kind == 'artist'}
 
     def gate(db):
+        if review:
+            if store.discovery_status(db)['revision'] != context['revision']:
+                raise importer.ImportFailure('Discovery preferences changed. Refresh these suggestions.')
+            return None
         if not store.can_discover(store.discovery_status(db), manual, context):
             return 'stopped'
         if seed_id and not db.execute('SELECT 1 FROM tracks WHERE id=?', (seed_id,)).fetchone():
@@ -285,17 +293,27 @@ def run(store, day, manual=False, context=None):
     rng = random.SystemRandom()
     matches, seen, failures = [], set(), []
     queries = discovery_queries(seeds, blocked_artists, rng, config, from_song=bool(seed_id))
+    if review:
+        if not queries:
+            raise importer.ImportFailure('Add style guidance or choose different starting songs in Discovery settings.')
+        # Sample both personal and style queries with a smaller mobile-data budget.
+        personal = [item for item in queries if item[1]]
+        styles = [item for item in queries if not item[1]]
+        rng.shuffle(personal)
+        rng.shuffle(styles)
+        queries = (personal[:2] + styles + personal[2:])[:4]
+
     for query, artist, explore, reason in queries:
         with store.db() as db:
             result = gate(db)
             if result:
                 return result
         try:
-            entries = cached_search(store, query)
+            entries = importer.search(query) if review else cached_search(store, query)
         except importer.ImportFailure as exc:
             failures.append(exc)
             continue
-        for entry in entries:
+        for rank, entry in enumerate(entries):
             info = candidate(entry, config)
             if info is None or entry['url'] in seen:
                 continue
@@ -311,11 +329,32 @@ def run(store, day, manual=False, context=None):
             # Artist variety is stronger than the small new-artist bonus in Balanced.
             score = 4 * (artist_key not in recent_artists) + 2 * (artist_key not in known_artists)
             score += entry['artist'].casefold().endswith(' - topic')
+            score += 0.6 / (rank + 1)  # A modest preference for higher source ranks.
+
             explanation = reason + (' New artist to your library.' if artist_key not in known_artists
                                      else ' Artist already in your library.')
             matches.append((score, rng.random(), entry, title, performer, explanation))
     if queries and len(failures) == len(queries):
         raise failures[-1]
+    if review:
+        picks, extra, performers, identities = [], [], set(), set()
+        with store.db() as db:
+            db.execute('BEGIN')
+            gate(db)
+            pending = {row[0] for row in db.execute(
+                "SELECT coalesce(selected_url,url) FROM jobs WHERE status IN ('queued','working','needs_match')")}
+            for _, _, entry, title, performer, reason in sorted(matches, key=lambda match: match[:2], reverse=True):
+                identity = song_key(title, performer)
+                song = dict(title=title, artist=performer, duration=entry['duration'], url=entry['url'], reason=reason)
+                if (identity in identities or entry['url'] in pending or store.saved_source(db, entry['url'])
+                        or same_recording(db, song) or is_blocked(db, title, performer)):
+                    continue
+                identities.add(identity)
+                (extra if identity[1] in performers else picks).append(song)
+                performers.add(identity[1])
+        if not picks and failures:
+            raise failures[-1]
+        return (picks + extra)[:10]
     for _, _, entry, title, performer, reason in sorted(matches, key=lambda match: match[:2], reverse=True):
         with store.db() as db:
             result = gate(db)

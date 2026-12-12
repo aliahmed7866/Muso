@@ -6,13 +6,20 @@
     const name = key(track.artist).replace(/\s*(?:- topic|vevo| official)$/, '');
     return !name || ['unknown artist', 'youtube', 'various artists'].includes(name) ? '@' + track.id : name;
   };
-  function create(tracks, {seedId = '', limit = 30, mode = 'balanced', random = Math.random, now = Date.now() / 1000} = {}) {
+  function create(tracks, {seedId = '', limit = 30, minutes = 0, mode = 'balanced', random = Math.random, now = Date.now() / 1000} = {}) {
     limit = Math.max(1, Math.min(60, Math.floor(Number(limit) || 30)));
     const unique = [...new Map(tracks.filter(track => track && typeof track.id === 'string' && track.id).map(track => [track.id, track])).values()];
     const seed = unique.find(track => track.id === seedId);
+    // A timed mix contains complete recordings with known lengths only.
+    const timed = [15, 30, 45, 60, 90].includes(minutes);
+    let remaining = timed ? minutes * 60 : Infinity;
+    const fits = track => !timed || (track.duration > 0 && track.duration <= remaining);
+    if (seed && !fits(seed)) return [];
+    if (timed) limit = 60;
     const result = seed ? [seed] : [];
+    if (timed && seed) remaining -= seed.duration;
     const counts = new Map(seed ? [[artist(seed), 1]] : []);
-    const candidates = unique.filter(track => track !== seed).map(track => {
+    const candidates = unique.filter(track => track !== seed && fits(track)).map(track => {
       const plays = Math.max(0, Number(track.plays) || 0);
       const age = track.last_played ? Math.max(0, now - track.last_played) / 86400 : 90;
       let weight = 1 + (track.liked ? 3 : 0) + (plays ? Math.min(2, Math.log1p(plays) / 2) : 2);
@@ -32,20 +39,56 @@
     });
     while (result.length < limit && candidates.length) {
       const previous = result.length ? artist(result[result.length - 1]) : '';
-      const canVary = candidates.some(candidate => candidate.performer !== previous);
+      const canVary = candidates.some(candidate => candidate.performer !== previous && fits(candidate.track));
       let best = -1, priority = Infinity;
       for (let index = 0; index < candidates.length; index++) {
         const candidate = candidates[index];
-        if (canVary && candidate.performer === previous) continue;
+        if (!fits(candidate.track) || (canVary && candidate.performer === previous)) continue;
         const score = candidate.priority * (1 + 2 * (counts.get(candidate.performer) || 0));
         if (score < priority) { best = index; priority = score; }
       }
+      if (best === -1) break;
       const [chosen] = candidates.splice(best, 1);
       result.push(chosen.track);
+      if (timed) remaining -= chosen.track.duration;
       counts.set(chosen.performer, (counts.get(chosen.performer) || 0) + 1);
     }
     return result;
   }
-  if (typeof module !== 'undefined' && module.exports) module.exports = {create};
-  else globalThis.MusoMix = {create};
+  const indexed = new WeakMap();
+  function matches(track, words) {
+    if (!words.length) return true;
+    if (!indexed.has(track)) indexed.set(track, key([track.title, track.artist, track.album, track.genre].join(' ')));
+    const text = indexed.get(track);
+    return words.every(word => text.includes(word));
+  }
+
+  function smart(tracks, rules, now = Date.now() / 1000) {
+    const words = key(rules.query).split(/\s+/).filter(Boolean);
+    const fortnight = now - 14 * 86400;
+    const since = rules.added === 'week' ? now - 7 * 86400 : rules.added === 'month' ? now - 30 * 86400 : 0;
+    const songs = tracks.filter(track => {
+      if (rules.liked && !track.liked || since && !(track.created >= since)) return false;
+      if (rules.source === 'local' && track.source !== 'local' || rules.source === 'online' && track.source === 'local') return false;
+      switch (rules.listening) {
+        case 'played': if (!track.plays) return false; break;
+        case 'unheard': if (track.plays) return false; break;
+        case 'forgotten': if (!track.last_played || track.last_played >= fortnight) return false; break;
+        case 'recent': if (!(track.last_played >= fortnight)) return false; break;
+      }
+      return matches(track, words);
+    });
+    const orders = {
+      newest: (a,b) => b.created - a.created,
+      oldest: (a,b) => a.created - b.created,
+      popular: (a,b) => b.plays - a.plays,
+      least: (a,b) => a.plays - b.plays,
+      recent: (a,b) => b.last_played - a.last_played,
+      title: (a,b) => a.title.localeCompare(b.title)
+    };
+    return songs.sort(orders[rules.order] || orders.newest);
+  }
+  const api = {create, smart, matches};
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else globalThis.MusoMix = api;
 })();

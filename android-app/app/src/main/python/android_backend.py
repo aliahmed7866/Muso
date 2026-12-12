@@ -121,13 +121,34 @@ def continuation_items(queued, recent, seed_id):
             weight *= 0.25
         ranked.append((row['id'] in heard, -math.log(max(random.random(), 1e-12)) / weight, row))
     ranked.sort(key=lambda value: value[:2])
-    chosen = []
-    for _, _, row in ranked:
-        path = (_store.media / row['filename']).resolve()
-        if path.parent == _store.media and path.is_file():
-            chosen.append(row['id'])
-            if len(chosen) == 5:
+    # Respect recent-history priority, then space out artists. Only verify
+    # filesystem presence as candidates are considered for the five slots.
+    chosen, unavailable = [], set()
+    previous = normalise(seed.get('artist'))
+    for recent_group in (False, True):
+        group = [row for heard_before, _, row in ranked if heard_before == recent_group]
+        while len(chosen) < 5:
+            fallback = pick = None
+            for row in group:
+                if row['id'] in unavailable:
+                    continue
+                same = previous and normalise(row['artist']) == previous
+                if same and fallback is not None:
+                    continue
+                path = (_store.media / row['filename']).resolve()
+                if path.parent != _store.media or not path.is_file():
+                    unavailable.add(row['id'])
+                    continue
+                if not same:
+                    pick = row
+                    break
+                fallback = row
+            pick = pick or fallback
+            if pick is None:
                 break
+            chosen.append(pick['id'])
+            unavailable.add(pick['id'])
+            previous = normalise(pick['artist'])
     return items(json.dumps(chosen))
 
 

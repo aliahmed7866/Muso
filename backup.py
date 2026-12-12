@@ -24,6 +24,28 @@ def _number(value, label, maximum=1e15):
     return value
 
 
+# Kept here so the portable exporter remains a standalone script.
+def smart_rules(rules):
+    choices = {
+        'listening': ('all', 'unheard', 'played', 'forgotten', 'recent'),
+        'source': ('all', 'local', 'online'),
+        'added': ('all', 'week', 'month'),
+        'order': ('newest', 'oldest', 'popular', 'least', 'recent', 'title'),
+    }
+    if not isinstance(rules, dict) or set(rules) - {*choices, 'liked', 'query'}:
+        raise ValueError('Invalid smart playlist rules.')
+    clean = {'query': rules.get('query', ''), 'liked': rules.get('liked', False)}
+    if not isinstance(clean['query'], str) or len(clean['query']) > 150 or type(clean['liked']) is not bool:
+        raise ValueError('Check the search text and liked setting.')
+    clean['query'] = ' '.join(clean['query'].split())
+    for field, allowed in choices.items():
+        value = rules.get(field, allowed[0])
+        if value not in allowed:
+            raise ValueError('Invalid smart playlist filter.')
+        clean[field] = value
+    return clean
+
+
 def _metadata(archive):
     entries = archive.infolist()
     names = [entry.filename for entry in entries]
@@ -74,7 +96,18 @@ def _metadata(archive):
         if not isinstance(event, dict) or not isinstance(event.get('track_id'), str):
             raise ValueError('Invalid backup listening event.')
         _number(event.get('played_at'), 'listening time')
-    return dict(tracks=tracks, playlists=playlists, events=events)
+    smart = metadata.get('smart_playlists', [])
+    if not isinstance(smart, list) or len(smart) > 1000:
+        raise ValueError('Invalid smart playlists.')
+    seen = set()
+    for entry in smart:
+        if (not isinstance(entry, dict) or not isinstance(entry.get('id'), str)
+                or not re.fullmatch(r'smart-[a-f0-9]{32}', entry['id']) or entry['id'] in seen
+                or not isinstance(entry.get('name'), str) or not 1 <= len(entry['name'].strip()) <= 80):
+            raise ValueError('Invalid smart playlist.')
+        entry['rules'] = smart_rules(entry.get('rules'))
+        seen.add(entry['id'])
+    return dict(tracks=tracks, playlists=playlists, events=events, smart_playlists=smart)
 
 
 def export_library(root, destination, progress=None):
@@ -92,6 +125,11 @@ def export_library(root, destination, progress=None):
             playlist['tracks'] = [row[0] for row in db.execute('SELECT track_id FROM playlist_tracks WHERE playlist_id=? ORDER BY position', (playlist['id'],))]
         events = [dict(row) for row in db.execute('SELECT track_id,title,artist,played_at FROM listening_events')] if 'listening_events' in tables else []
         metadata = dict(format='muso-portable-1', tracks=tracks, playlists=playlists, events=events)
+        if 'smart_playlists' in tables:
+            metadata['smart_playlists'] = [
+                dict(id=row['id'], name=row['name'], rules=smart_rules(json.loads(row['rules'])))
+                for row in db.execute('SELECT * FROM smart_playlists ORDER BY rowid')
+            ]
         total = 0
         for track in tracks:
             if not SAFE_AUDIO.fullmatch(track['filename']): raise ValueError('Invalid library filename')
@@ -130,7 +168,7 @@ def preview_library(store, source):
         size = sum(archive.getinfo('media/' + t['filename']).file_size for t in tracks)
         required = size + RESERVE
         free = shutil.disk_usage(store.root).free
-        return dict(tracks=len(tracks), playlists=len(metadata['playlists']), events=len(metadata['events']),
+        return dict(tracks=len(tracks), playlists=len(metadata['playlists']) + len(metadata['smart_playlists']), events=len(metadata['events']),
                     liked=sum(bool(t.get('liked')) for t in tracks), matches=sum(bool(t.get('fingerprint')) and t['fingerprint'] in fingerprints for t in tracks),
                     bytes=size, requiredBytes=required, freeBytes=free, canImport=free >= required)
 
@@ -161,6 +199,8 @@ def import_library(store, source, progress=None):
                 if result.get('duplicate'): duplicates += 1
                 else: saved += 1
                 with store.db() as db:
+                    if not result.get('duplicate') and track.get('created'):
+                        db.execute('UPDATE tracks SET created=? WHERE id=?', (track['created'], track_id))
                     db.execute('UPDATE tracks SET liked=MAX(liked,?),plays=MAX(plays,?),last_played=MAX(COALESCE(last_played,0),?) WHERE id=?',
                                (int(bool(track.get('liked'))), int(track.get('plays') or 0), float(track.get('last_played') or 0), track_id))
             except Exception as exc:
@@ -169,16 +209,28 @@ def import_library(store, source, progress=None):
                 path.unlink(missing_ok=True)
         report(dict(completed=len(tracks), total=len(tracks), message='Restoring playlists and listening history'))
         with store.db() as db:
+            # Never replace a locally edited rule when reimporting an older backup.
+            available = 1000 - db.execute('SELECT COUNT(*) FROM smart_playlists').fetchone()[0]
+            for entry in metadata['smart_playlists']:
+                if available <= 0:
+                    if not db.execute('SELECT 1 FROM smart_playlists WHERE id=?', (entry['id'],)).fetchone():
+                        errors.append('Smart playlist limit reached. Some rules could not be restored.')
+                        break
+                    continue
+                available -= db.execute('INSERT OR IGNORE INTO smart_playlists(id,name,rules) VALUES (?,?,?)',
+                           (entry['id'], entry['name'].strip(), json.dumps(entry['rules']))).rowcount
             for playlist in playlists:
                 old = playlist['id']
                 playlist_id = old if re.fullmatch('backup-[a-f0-9]{32}', old) else 'backup-' + hashlib.sha256(old.encode()).hexdigest()[:32]
                 db.execute('INSERT OR IGNORE INTO playlists VALUES (?,?,?)', (playlist_id, str(playlist.get('name') or 'Imported playlist')[:80], time.time()))
                 existing = [row[0] for row in db.execute('SELECT track_id FROM playlist_tracks WHERE playlist_id=? ORDER BY position', (playlist_id,))]
+                membership = set(existing)
                 for old_id in playlist['tracks']:
                     track_id = mapped.get(old_id)
-                    if track_id and track_id not in existing:
+                    if track_id and track_id not in membership:
                         db.execute('INSERT INTO playlist_tracks VALUES (?,?,?)', (playlist_id, track_id, len(existing)))
                         existing.append(track_id)
+                        membership.add(track_id)
             for event in events:
                 track_id = mapped.get(event['track_id'])
                 if not track_id: continue
