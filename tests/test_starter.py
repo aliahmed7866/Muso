@@ -33,7 +33,7 @@ class StarterTests(unittest.TestCase):
             action=action, token=self.status()['token'] if token is None else token,
             styles=['Pop','Indie'] if styles is None else styles))
 
-    def work(self, available=8, cancel=False, fail=False):
+    def work(self, available=8, cancel=False, fail=False, rejected=0, attempts=None):
         def search(query):
             if fail:
                 raise importer.ImportFailure('No network')
@@ -44,6 +44,10 @@ class StarterTests(unittest.TestCase):
             if cancel:
                 self.send('dismiss')
             n = int(url[-7:])
+            if attempts is not None:
+                attempts.append(n)
+            if n < rejected:
+                raise importer.ImportFailure('Not studio audio')
             folder.mkdir(exist_ok=True, parents=True)
             file = folder / 'audio.m4a'
             file.write_bytes(url.encode())
@@ -107,6 +111,26 @@ class StarterTests(unittest.TestCase):
         self.assertEqual(self.send().status_code,202)
         self.assertTrue(self.work().called)
         self.assertEqual(self.status()['manual']['added'],1)
+
+    def test_no_repeat_downloads_and_bounded_attempts(self):
+        self.send()
+        attempts = []
+        for _ in range(6):
+            self.work(rejected=1,attempts=attempts)
+        self.assertEqual(self.status()['manual']['added'],5)
+        self.assertEqual(len(attempts),6)
+        self.assertEqual(len(set(attempts)),6)
+
+    def test_unavailable_sources_are_capped_and_explicit_retry_resets_budget(self):
+        self.send()
+        attempts = []
+        self.work(available=15,rejected=15,attempts=attempts)
+        self.assertEqual(len(attempts),10)
+        self.assertEqual(self.status()['manual']['status'],'failed')
+        self.send()
+        self.work(attempts=attempts)
+        self.assertEqual(self.status()['manual']['added'],1)
+        self.assertEqual(len(attempts),11)
 
     def test_failed_and_partial_retry_and_cancel(self):
         self.send()

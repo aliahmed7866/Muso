@@ -117,6 +117,7 @@ class Store:
         self.discovery_cache = {}
         self.sound = None
         self.starter_enabled = False
+        self.starter_attempts = (None, set())
         with self.db() as db:
             db.executescript(SCHEMA)
             db.execute('BEGIN IMMEDIATE')

@@ -315,6 +315,13 @@ def run(store, day, manual=False, context=None, *, review=False):
     rng = random.SystemRandom()
     matches, seen, failures = [], set(), []
     sound = store.sound if not seed_id and config.get('profile_mode') != 'off' else None
+    if starter:
+        # The worker processes one saved track per pass. Keep rejected sources
+        # out of later passes and cap network attempts until an explicit retry.
+        if store.starter_attempts[0] != context['token']:
+            store.starter_attempts = (context['token'], set())
+        attempted = store.starter_attempts[1]
+        seen.update(attempted)
     queries = discovery_queries(seeds, blocked_artists, rng, config, from_song=bool(seed_id), sound=sound)
     if review:
         if not queries:
@@ -401,6 +408,10 @@ def run(store, day, manual=False, context=None, *, review=False):
                 'title': title, 'artist': performer, 'duration': entry['duration']
             }) or is_blocked(db, title, performer):
                 continue
+        if starter:
+            if len(attempted) >= 2 * starter['target']:
+                raise importer.ImportFailure('Some songs were unavailable. Try again later.')
+            attempted.add(entry['url'])
         folder = store.temp / ('discovery-' + hashlib.sha256(entry['url'].encode()).hexdigest()[:20])
         shutil.rmtree(folder, ignore_errors=True)
         try:
