@@ -168,7 +168,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         })
-        readShare(intent)
+        if (savedInstanceState == null) readShare(intent)
         EmbeddedEngine.io.execute {
             try {
                 EmbeddedEngine.start(this).get()
@@ -322,7 +322,9 @@ class MainActivity : ComponentActivity() {
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); readShare(intent); deliverShare() }
     private fun readShare(intent: Intent) {
-        if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.take(4000)
+        if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            sharedText = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.take(4000)
+        }
     }
     private fun publishKeyboardState() {
         if (pageReady && !destroyed) web.evaluateJavascript(

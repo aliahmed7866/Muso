@@ -1,6 +1,14 @@
-# Muso Android 12.1
+# Muso Android 13.0
 
 This APK bundles the existing Muso interface and Flask library logic in the app with Chaquopy. Requests run in process: **no Termux, localhost server, port, shell or separate installation is required**. Native Media3 ExoPlayer and a MediaSessionService own audio playback, the queue, media notification, Bluetooth transport, audio focus, headphones disconnect handling, sleep timers and listening counts. Closing/recreating the screen does not own or stop music.
+
+## Public playlist copies and search in 13.0.0
+
+Share a public Spotify playlist as text to Muso, or go to **Playlists → Copy playlist** and paste the link. Check the visible song count and name before copying. Muso reads the public preview once without Spotify credentials. Spotify may omit unavailable tracks or show only part of a long list. For a fuller list choose **Song list** and paste up to 1,000 lines of **Artist – Title** or a CSV with artist and title columns. Repeated tracks appear once. Reopening a copied link preserves local edits.
+
+Saved recordings are matched first. Open **Find missing songs** for the ordered list. Choose a specific recording, link a song from your library or opt into a batch of up to ten YouTube searches. Keep Muso open during a batch. Uncertain matches wait for your choice. Stop cancels queued searches and lets the active one finish. Only save audio you have permission to use. The copy contains no Spotify audio and does not sync changes.
+
+Search your library and tap **Discover** or **Search online** to keep the same query. The compass next to a result opens related choices. Use Back to return to your earlier results.
 
 ## Muso 12.1.0
 

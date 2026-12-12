@@ -89,11 +89,21 @@ const path = require('node:path');
     }
     await page.setViewportSize({width:390,height:844}); await page.evaluate(()=>scrollTo(0,0));
     await page.getByRole('searchbox').fill('No matching recording');
+    let lookups=0;
+    await page.route('**/api/search/tasks',route=>{
+      lookups++;
+      assert.equal(route.request().postDataJSON().query,'No matching recording');
+      return route.fulfill({json:{id:'missing'}});
+    });
+    await page.route('**/api/search/tasks/missing',route=>route.fulfill({json:{status:'done',results:[]}}));
     await button('Search online').click();
+    await page.locator('.search-alternatives').waitFor();
+    assert.equal(lookups,1);
     assert.equal(await page.getByRole('textbox',{name:'Song and artist',exact:true}).inputValue(),'No matching recording');
-    assert.ok((await page.locator('#search-dock').boundingBox()).y < (await page.locator('.hero').boundingBox()).y);
+    assert.ok((await page.locator('#search-dock').boundingBox()).y < (await page.locator('.search-alternatives').boundingBox()).y);
     await capture('discover-search-first');
-    await button('Library').click();
+    await button('Back to songs').click();
+    assert.equal(await page.getByRole('searchbox').inputValue(),'No matching recording');
     await page.getByRole('searchbox').fill('Amber');
     assert.equal(await page.locator('.hero').isVisible(),false,'Filtering gives results the screen space');
     assert.ok((await page.locator('.track').first().boundingBox()).y<350,'Filtered songs are close to search');

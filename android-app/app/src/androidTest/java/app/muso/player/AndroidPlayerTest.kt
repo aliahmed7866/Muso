@@ -1,6 +1,7 @@
 package app.muso.player
 
 import android.content.ComponentName
+import android.content.Intent
 import android.os.Bundle
 import android.net.Uri
 import android.view.View
@@ -347,6 +348,28 @@ class AndroidPlayerTest {
                 !visible
             }
             screenshot("library", scenario)
+            // Exercise Android's share target, the public-link error and the offline fallback.
+            // The deliberately incomplete identifier must fail locally without a network call.
+            scenario.onActivity { activity ->
+                activity.startActivity(Intent(activity, MainActivity::class.java).apply {
+                    action = Intent.ACTION_SEND
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, "Listen on Spotify https://open.spotify.com/playlist/invalid")
+                    addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                })
+            }
+            waitFor { webResult(scenario, "!!document.querySelector('.copy-sheet .copy-error')") == "true" }
+            webResult(scenario, """
+                document.querySelector('.copy-tabs button:last-child').click();
+                const sheetList = document.querySelector('.copy-sheet textarea');
+                sheetList.value = 'Artist A - First\nArtist B - Second';
+                sheetList.dispatchEvent(new Event('input'));
+                document.querySelector('.copy-sheet button.primary').click()
+            """.trimIndent())
+            waitFor { webResult(scenario, "document.querySelectorAll('.copy-row').length") == "2" }
+            assertEquals("true", webResult(scenario, "!!document.querySelector('.copy-footer .primary')"))
+            screenshot("playlist-preview", scenario)
+            onWebView().withElement(findElement(Locator.ID, "close")).perform(webClick())
             onWebView().withElement(findElement(Locator.CSS_SELECTOR, "#hero-actions button")).perform(webClick())
             waitFor { webResult(scenario, "document.querySelectorAll('.mix-choice').length") == "5" }
             screenshot("mixes", scenario)

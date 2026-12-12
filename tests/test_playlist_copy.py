@@ -1,0 +1,220 @@
+import io
+import json
+import tempfile
+import unittest
+import urllib.error
+from pathlib import Path
+from unittest.mock import patch
+
+from app import create_app
+import importer
+import playlist_copy as copies
+
+PID, TID = 'P' * 22, 'T' * 22
+LINK = copies.ROOT + PID
+URL = 'https://www.youtube.com/watch?v=12345678901'
+
+
+def page(**changes):
+    track = dict(title='Night', subtitle='Nova', duration=180410, uri='spotify:track:' + TID)
+    entity = dict(type='playlist', id=PID, name='Night bus', trackList=[
+        track, None, track, dict(uri='spotify:episode:' + TID), dict(track, title='Day', uri='spotify:track:' + PID)])
+    entity.update(changes)
+    payload = dict(props=dict(pageProps=dict(state=dict(data=dict(entity=entity)))))
+    return '<script id="__NEXT_DATA__" type="application/json">' + json.dumps(payload) + '</script>'
+
+
+def result(**changes):
+    entry = dict(title='Night', artist='Nova - Topic', duration=180, url=URL, kind='Release audio')
+    entry.update(changes)
+    return entry
+
+
+class PublicPlaylists(unittest.TestCase):
+    def test_canonical_share_and_uri(self):
+        for raw in (LINK, 'My playlist • ' + LINK + '?si=abc#track', 'spotify:playlist:' + PID,
+                    LINK.replace('/playlist/', '/intl-fr/playlist/'), LINK.replace('/playlist/', '/embed/playlist/')):
+            self.assertEqual(copies.public_url(raw), LINK)
+        for raw in ('https://open.spotify.com.example.org/playlist/' + PID, 'http://localhost/foo',
+                    LINK.replace('com/', 'com:81/'), LINK.replace('com/', 'com@example.org/'),
+                    LINK.replace('playlist', 'track'), LINK + 'xx', LINK + '/extra', 'spotify:playlist:x'):
+            with self.assertRaises(importer.ImportFailure):
+                copies.public_url(raw)
+
+    @patch('playlist_copy.urllib.request.build_opener')
+    def test_only_follow_valid_spotify_redirects(self, build):
+        redirect = 'https://spotify.link/example'
+        opener = build.return_value
+        for url in ('https://other.example/playlist/' + PID, 'https://spoti.fi/other'):
+            opener.open.reset_mock()
+            opener.open.side_effect = urllib.error.HTTPError(redirect, 302, '', {'Location':url}, io.BytesIO())
+            with self.assertRaises(importer.ImportFailure):
+                copies.read_public(redirect)
+            self.assertEqual(opener.open.call_count, 1)
+        opener.open.side_effect = [urllib.error.HTTPError(redirect, 302, '', {'Location': LINK + '?si=x'}, io.BytesIO()),
+                                   io.BytesIO(page().encode())]
+        self.assertEqual(copies.read_public(redirect)['source'], LINK)
+        self.assertEqual(opener.open.call_args.args[0].full_url, 'https://open.spotify.com/embed/playlist/' + PID)
+
+    def test_preview_has_only_public_song_fields(self):
+        data = copies.parse_page(page(trackCount=230), PID)
+        self.assertEqual((data['name'], data['limited'], data['skipped'], data['duplicates']), ('Night bus', True, 2, 1))
+        self.assertEqual(data['items'], [copies.song('Night','Nova',180.41,TID), copies.song('Day','Nova',180.41,PID)])
+        for html in (page(id=TID), page(type='album'), page(trackList=[]), '<script>bad</script>'):
+            with self.assertRaises(importer.ImportFailure):
+                copies.parse_page(html,PID)
+
+    def test_visible_fallback_and_csv(self):
+        html = '<title>Out &amp; About - Spotify</title><h3>Night</h3><h4><span data-testid="tag">E</span>Nova</h4>'
+        data = copies.parse_page(html, PID)
+        self.assertEqual(data['name'], 'Out & About')
+        self.assertTrue(data['limited'])
+        self.assertEqual(data['items'], [copies.song('Night','Nova')])
+        self.assertEqual(copies.pasted('\ufeffTrack Name,Artist Name(s)\n"Rain, Sun",Moon;Sky')['items'],
+                         [copies.song('Rain, Sun','Moon, Sky')])
+        data = copies.pasted('Nova – Day\nnova - Day\nnot a song\nNova\tNight')
+        self.assertEqual((len(data['items']),data['duplicates'],data['skipped']), (2,1,1))
+        with self.assertRaises(importer.ImportFailure):
+            copies.pasted('Artist - Song\n' * 1001)
+
+    def test_match_identity_and_version(self):
+        row = copies.song('Night (feat. Star)', 'Nóva, Star', 180)
+        self.assertTrue(copies.fits(row, result(title='Nova - Night (Official Audio)'), strict=True))
+        for change in [dict(title='Night (Remix)'),dict(title='Night (Live)'),dict(artist='Other'),
+                       dict(duration=201),dict(duration=0)]:
+            self.assertFalse(copies.fits(row, result(**change), strict=True))
+
+
+class CopyWorkflow(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.start()
+
+    def start(self):
+        self.app = create_app(self.root/'library')
+        self.client = self.app.test_client()
+        self.store = self.app.extensions['store']
+
+    def post(self, suffix='', **data):
+        return self.client.post('/api/playlist-copies' + suffix, json=data, headers={'X-Muso-Token':self.store.token})
+
+    def copy(self, text='Nova - Night'):
+        response = self.post('/preview', text=text)
+        self.assertEqual(response.status_code, 200)
+        response = self.post(name='Mix', preview=response.json['preview'])
+        self.assertEqual(response.status_code, 201)
+        self.pid = response.json['id']
+
+    def rows(self):
+        return self.client.get('/api/playlist-copies/' + self.pid).json['items']
+
+    def change(self, action, **kw):
+        return self.post('/'+self.pid, action=action, **kw)
+
+    def add(self, title, artist='Nova', **extra):
+        path = self.root/'seed.mp3'
+        path.write_bytes((artist+title).encode())
+        return self.store.add_track(path,dict(title=title,artist=artist,duration=180,**extra))
+
+    def playlist(self):
+        return self.client.get('/api/library').json['playlists'][0]
+
+    def test_preview_confirm_once_then_reopen(self):
+        self.add('Night','Another')
+        saved = self.add('Day')
+        with patch.object(copies, 'read_public', side_effect=lambda _: copies.parse_page(page(), PID)):
+            data = self.post('/preview',url=LINK).json
+            self.assertEqual([r['track_id'] for r in data['items']], [None,saved])
+            self.assertFalse(self.client.get('/api/library').json['playlists'])
+            self.assertEqual(self.post(name='Mix', preview='madeup').status_code,409)
+            self.pid = self.post(name='Mix', preview=data['preview']).json['id']
+            self.assertTrue(self.post(name='Overwrite', preview=data['preview']).json['existing'])
+            self.start()
+            again = self.post('/preview',url=LINK).json
+            self.assertEqual(again['existing'], self.pid)
+            self.assertEqual(self.post(name='New', preview=again['preview']).json['id'],self.pid)
+            self.assertEqual(self.playlist()['name'],'Mix')
+            self.assertEqual(self.playlist()['tracks'],[saved])
+            self.assertEqual(self.playlist()['copy_info'],dict(total=2,missing=1))
+            self.assertFalse(self.store.process_one())
+
+    def test_restore_order_rescan_and_manual_choice(self):
+        end = self.add('End')
+        self.copy('Nova - First\nNova - Second\nNova - Third\nNova - End')
+        third, first, second = self.add('Third alt'), self.add('First'), self.add('Second',source_url=URL)
+        self.assertEqual(self.change('link',slot=2,track_id=third).status_code,200)
+        self.assertEqual(self.change('link',slot=1,track_id=third).status_code,409)
+        self.assertEqual(self.change('pick',slot=1,url=URL).json['track_id'],second)
+        self.assertEqual(self.change('rescan').json,dict(added=1))
+        self.assertEqual(self.playlist()['tracks'],[first, second, third, end])
+        self.assertEqual(self.change('batch').json,dict(queued=0))
+        self.assertFalse(self.store.process_one())
+
+    def test_batches_can_be_stopped_and_deleted(self):
+        self.copy('\n'.join('Artist - Song '+str(i) for i in range(21)))
+        self.assertEqual(self.change('batch').json,dict(queued=10))
+        self.assertEqual(self.change('batch').status_code,409)
+        self.assertEqual(self.change('stop').json,dict(stopped=10))
+        self.assertFalse(self.store.process_one())
+        self.change('batch')
+        self.assertEqual(self.client.delete('/api/playlists/'+self.pid,
+                         headers={'X-Muso-Token':self.store.token}).status_code,200)
+        self.assertFalse(self.store.process_one())
+        self.assertEqual(self.client.get('/api/playlist-copies/'+self.pid).status_code,404)
+
+    @patch('importer.download')
+    @patch('importer.search')
+    def test_ambiguous_waits_for_user_and_rescan(self, search, download):
+        self.copy()
+        self.change('batch')
+        search.return_value = [result(), result(url=URL[:-1]+'2')]
+        self.store.process_one()
+        self.assertEqual(self.rows()[0]['status'],'needs_match')
+        download.assert_not_called()
+        self.assertEqual(self.change('pick',slot=0,url=LINK).status_code,400)
+        self.assertEqual(self.rows()[0]['status'],'needs_match')
+        tid = self.add('Night')
+        self.assertEqual(self.change('rescan').json,dict(added=1))
+        self.assertEqual(self.playlist()['tracks'], [tid])
+        self.assertIsNone(self.rows()[0]['job_id'])
+
+    @patch('importer.download')
+    @patch('importer.search')
+    def test_mismatched_download_requires_review_then_correct_choice(self, search, download):
+        self.copy()
+        self.change('batch')
+        search.return_value = [result()]
+        def save(url,folder,**kwargs):
+            folder.mkdir(parents=True)
+            path = folder/'audio.mp3'
+            path.write_bytes(b'fake audio')
+            return path, dict(title='Night (Live)' if url == URL else 'Night',artist='Nova',
+                              duration=180,source='youtube',source_url=url)
+        download.side_effect = save
+        self.store.process_one()
+        self.assertEqual(self.rows()[0]['status'],'needs_match')
+        self.assertFalse(self.client.get('/api/library').json['tracks'])
+        self.assertEqual(self.change('pick',slot=0,url=URL[:-1]+'2').status_code,202)
+        self.assertTrue(self.store.process_one())
+        self.assertTrue(self.rows()[0]['track_id'])
+        self.assertEqual(self.playlist()['tracks'], [self.rows()[0]['track_id']])
+
+    @patch('importer.download')
+    @patch('importer.search')
+    def test_clear_automatic_match(self, search, download):
+        self.copy()
+        self.change('batch')
+        search.return_value = [result(artist='Another'),result()]
+        def save(url,folder,**kwargs):
+            folder.mkdir(parents=True)
+            path = folder/'audio.mp3'
+            path.write_bytes(b'example')
+            return path, dict(title='Night',artist='Nova',duration=180,source='youtube',source_url=url)
+        download.side_effect = save
+        self.assertTrue(self.store.process_one())
+        self.assertEqual(download.call_args.args[0],URL)
+        self.assertEqual(self.playlist()['copy_info'],dict(total=1,missing=0))
+        self.assertTrue(self.rows()[0]['track_id'])
+        self.assertFalse(self.store.process_one())

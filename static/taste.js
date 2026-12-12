@@ -233,7 +233,7 @@ async function openTaste(first = false) {
     scroll.scrollTop = step === 1 ? offset : 0;
     heading.focus({preventScroll:true});
   }
-  closeTaste = back;
+  closeTaste = cause => cause === 'share' && !saving ? close() : back();
   surface.oncancel = event => { event.preventDefault(); back(); };
   document.body.append(surface);
   document.body.classList.add('choosing-taste');

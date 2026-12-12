@@ -54,7 +54,7 @@ def normalize_link(text):
         if parts[0].startswith('intl-'):
             parts = parts[1:]
         if len(parts) != 2 or parts[0] != 'track' or not re.fullmatch(r'[A-Za-z0-9]{22}', parts[1]):
-            raise ImportFailure("Share an individual Spotify song. Albums and playlists are not supported yet.")
+            raise ImportFailure("Use a Spotify track here. For a public playlist, choose Copy playlist in Add music.")
         return 'spotify', 'https://open.spotify.com/track/' + parts[1]
     if host in ('soundcloud.com', 'www.soundcloud.com') and len(path.split('/')) == 2 and not path.startswith(('discover/', 'search/')):
         return 'soundcloud', 'https://soundcloud.com/' + path

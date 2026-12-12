@@ -24,6 +24,7 @@ import importer
 import discovery
 import recordings
 import presets
+import playlist_copy
 from backup import smart_rules
 
 SCHEMA = '''
@@ -121,6 +122,7 @@ class Store:
         self.starter_attempts = (None, set())
         with self.db() as db:
             db.executescript(SCHEMA)
+            db.executescript(playlist_copy.SCHEMA)
             db.execute('BEGIN IMMEDIATE')
             columns = {row['name'] for row in db.execute('PRAGMA table_info(tracks)')}
             for name, definition in [('genre', "TEXT NOT NULL DEFAULT ''"),
@@ -184,7 +186,9 @@ class Store:
             track = db.execute('SELECT title FROM tracks WHERE id=?', (track_id,)).fetchone()
             if track is None:
                 raise importer.ImportFailure('The saved track was removed. Retry the import.')
-            self.remember_sources(db, track_id, job['url'], job['selected_url'])
+            source = job['url'] if job['provider'] != 'playlist' else None
+            self.remember_sources(db, track_id, source, job['selected_url'])
+            playlist_copy.finish(db, job['id'], track_id)
             db.execute("UPDATE jobs SET status='done', track_id=?, title=?, message=?, updated=? WHERE id=?",
                        (track_id, track['title'], 'Already in your library' if already_saved else
                         'Ready to play offline', time.time(), job['id']))
@@ -312,9 +316,14 @@ class Store:
             db.execute("UPDATE jobs SET status='working',message='Connecting to source…',updated=? WHERE id=?", (time.time(), job['id']))
         folder = self.temp / job['id']
         try:
+            automatic = job['provider'] == 'playlist'
+            if automatic:
+                expected = playlist_copy.auto_pick(self, job)
+                if expected is None:
+                    return True
             with self.db() as db:
                 replacement = self.replacement_target(db, job['id'])
-                options = {} if replacement else recordings.options(discovery.settings(db))
+                options = {} if replacement or automatic else recordings.options(discovery.settings(db))
                 existing = self.saved_source(db, job['selected_url'] or job['url'])
             if existing and replacement:
                 raise importer.ImportFailure('That version is already saved. Select another release.')
@@ -335,6 +344,10 @@ class Store:
                 self.update_job(job['id'], message='Checking the recording and saving audio…')
                 shutil.rmtree(folder, ignore_errors=True)
                 path, metadata = importer.download(job['selected_url'] or job['url'], folder, **options)
+                if automatic and not playlist_copy.fits(expected, metadata, strict=True):
+                    self.update_job(job['id'], status='needs_match', selected_url=None,
+                                    message='The full recording differed from the search result. Choose a version.')
+                    return True
                 if replacement:
                     self.replace_audio(job, path, metadata)
                     return True
@@ -524,6 +537,8 @@ def create_app(data_dir=None):
             abort(404, 'Track not found.')
         return row
 
+    playlist_copy.register(app, store, body, text_field)
+
     def set_playlist_tracks(db, playlist_id, ids):
         if (not isinstance(ids, list) or len(ids) > 10000
                 or any(not isinstance(item, str) for item in ids) or len(set(ids)) != len(ids)):
@@ -573,6 +588,7 @@ def create_app(data_dir=None):
                 members[row['playlist_id']].append(row['track_id'])
             for playlist in playlists:
                 playlist['tracks'] = members[playlist['id']]
+            playlist_copy.summaries(db, playlists)
             discovery_status = store.discovery_status(db)
             if store.sound:
                 store.sound.annotate(tracks, discovery_status['settings'])
@@ -976,6 +992,7 @@ def create_app(data_dir=None):
             if not db.execute('SELECT id FROM playlists WHERE id=?', (playlist_id,)).fetchone():
                 abort(404, 'Playlist not found.')
             if request.method == 'DELETE':
+                playlist_copy.drop_pending(db, playlist_id, deleting=True)
                 db.execute('DELETE FROM playlists WHERE id=?', (playlist_id,))
             else:
                 data = body()
@@ -987,6 +1004,9 @@ def create_app(data_dir=None):
                     db.execute('UPDATE playlists SET name=? WHERE id=?', (text_field(data, 'name', 80), playlist_id))
                 if 'tracks' in data:
                     set_playlist_tracks(db, playlist_id, data['tracks'])
+                    db.execute("""DELETE FROM list_slots WHERE playlist_id=? AND track_id IS NOT NULL
+                               AND track_id NOT IN (SELECT track_id FROM playlist_tracks WHERE playlist_id=?)""",
+                               (playlist_id,playlist_id))
         return jsonify(ok=True)
 
     @app.get('/api/jobs')
@@ -1080,6 +1100,7 @@ def create_app(data_dir=None):
             existing = store.saved_source(db, url)
             if existing:
                 store.remember_sources(db, existing['id'], job['url'], url)
+                playlist_copy.finish(db, job_id, existing['id'])
                 db.execute("""
                     UPDATE jobs SET selected_url=?,status='done',track_id=?,title=?,message=?,updated=? WHERE id=?
                 """, (url, existing['id'], existing['title'], 'Already in your library', time.time(), job_id))
