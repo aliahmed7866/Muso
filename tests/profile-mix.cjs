@@ -1,0 +1,18 @@
+const assert = require('node:assert/strict');
+const {create, afterSearch} = require('../static/mixes.js');
+const now = 1750000000;
+const song = (id,sound,affinity,artist=id)=>({id,artist,title:id,sound,affinity,duration:180});
+const pool = Array.from({length:12000},(_,n)=>song('other'+n));
+const choices = [song('first','a',2),song('second','b',5),song('third','a',1)];
+const options = {now,random:()=>.5,limit:12};
+const original = JSON.stringify(choices);
+assert.equal(create([...pool,...choices],options)[0].id,'second');
+assert.equal(create([...pool,...choices],{...options,seedId:'first'})[1].id,'third');
+assert.equal(JSON.stringify(choices),original);
+const recent = {...choices[1],last_played:now,plays:1};
+assert.equal(create([recent, ...pool], options)[0].id,'other0');
+const order = afterSearch([...choices,...pool], [choices[0]],0,['other1','other1']);
+assert.deepEqual(order.slice(0,2),['other1','third']);
+assert.equal(new Set(order).size,15);
+assert.equal(create(choices,{...options,minutes:15}).length,3);
+console.log('PASS: profile slots, style continuity, recency, queue priority, large library, no mutations');
