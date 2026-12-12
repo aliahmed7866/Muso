@@ -158,6 +158,39 @@ class AndroidPlayerTest {
         for (i in 0 until samples) data.putShort((sin(i * frequency * 2 * Math.PI / 22050) * 1000).toInt().toShort())
         return File(context.filesDir, "library/imports/$name.wav").apply { parentFile!!.mkdirs(); writeBytes(data.array()) }
     }
+    @Test fun staticLaunchMarkIsCentredInBothOrientations() {
+        val density = context.resources.displayMetrics.density
+        val bg = context.getColor(R.color.icon_background)
+        val lime = context.getColor(R.color.muso_lime)
+        val graphic = context.getDrawable(R.drawable.launch_screen)!!
+        for ((w, h) in listOf(360 to 740, 740 to 360)) {
+            val width = (w * density).toInt()
+            val height = (h * density).toInt()
+            val frame = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
+            try {
+                graphic.setBounds(0, 0, width, height)
+                graphic.draw(android.graphics.Canvas(frame))
+                val cx = width / 2
+                val cy = height / 2
+                fun firstEdge(limit: Int, colour: (Int) -> Int) = (0 until limit).first { colour(it) == lime }
+                val left = firstEdge(width) { frame.getPixel(it, cy) }
+                val right = firstEdge(width) { frame.getPixel(width - 1 - it, cy) }
+                val top = firstEdge(height) { frame.getPixel(cx, it) }
+                val bottom = firstEdge(height) { frame.getPixel(cx, height - 1 - it) }
+                assertTrue(kotlin.math.abs(left - right) <= 2)
+                assertTrue(kotlin.math.abs(top - bottom) <= 2)
+                assertTrue(kotlin.math.abs(width - left - right - 108 * density) <= 4)
+                assertTrue(kotlin.math.abs(height - top - bottom - 104 * density) <= 4)
+                for (i in -5..5) {
+                    val expected = if (i % 2 == 0) lime else bg
+                    assertEquals(expected, frame.getPixel(cx + (i * 12 * density).toInt(), cy))
+                }
+                assertEquals(bg, frame.getPixel(0, 0))
+                assertEquals(bg, frame.getPixel(width - 1, height - 1))
+            } finally { frame.recycle() }
+        }
+    }
+
     @Test fun fullAppAndNativeBackgroundQueue() {
         val backend = EmbeddedEngine.start(context).get(60, TimeUnit.SECONDS)
         assertTrue(ChallengeRuntime.supported())
@@ -183,6 +216,11 @@ class AndroidPlayerTest {
                     onWebView().withElement(findElement(Locator.ID, "status")).check(webMatches(getText(), containsString("On this device")))
                     true
                 } catch (_: Throwable) { false }
+            }
+            waitFor({ "Launch screen still covers the ready library" }) {
+                var visible = false
+                scenario.onActivity { visible = it.findViewById<View>(R.id.launch_cover) != null }
+                !visible
             }
             screenshot("library", scenario)
             onWebView().withElement(findElement(Locator.CSS_SELECTOR, "[data-view='discover']")).perform(webClick())

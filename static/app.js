@@ -2957,7 +2957,8 @@ if (native) {
 const launch = new URLSearchParams(location.search);
 if (launch.has('imports')) view = 'imports';
 else if (launch.has('discover')) view = 'discover';
-initializeLibrary().then(poll).catch(error => toast(error.message));
+// On failure the reconnect controls also need to be reachable.
+initializeLibrary().finally(() => { native?.present?.(); }).then(poll).catch(error => toast(error.message));
 document.addEventListener('visibilitychange', () => {
   saveBrowsing();
   if (document.visibilityState !== 'visible') return;

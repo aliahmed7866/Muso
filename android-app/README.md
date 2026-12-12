@@ -1,6 +1,10 @@
-# Muso Android 11.1.0
+# Muso Android 11.1.1
 
 This APK bundles the existing Muso interface and Flask library logic in the app with Chaquopy. Requests run in process: **no Termux, localhost server, port, shell or separate installation is required**. Native Media3 ExoPlayer and a MediaSessionService own audio playback, the queue, media notification, Bluetooth transport, audio focus, headphones disconnect handling, sleep timers and listening counts. Closing/recreating the screen does not own or stop music.
+
+## What's new in 11.1.1
+
+The Android launch screen shows the centred lime equaliser on Muso’s dark background. The logo stays still while the library and player load. The first rendered screen replaces it as soon as it is ready, with no extra timer or animation. If startup stalls, a retry option appears after 30 seconds.
 
 ## What's new in 11.1.0
 

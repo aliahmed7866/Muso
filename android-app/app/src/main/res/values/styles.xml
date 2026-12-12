@@ -1,10 +1,20 @@
 <resources>
     <color name="icon_background">#101218</color>
-    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+    <color name="muso_lime">#D5F97D</color>
+    <string name="muso_mark_path" translatable="false">M30,36 L36,36 L36,72 L30,72 Z M42,44 L48,44 L48,64 L42,64 Z M54,28 L60,28 L60,80 L54,80 Z M66,40 L72,40 L72,68 L66,68 Z M78,48 L84,48 L84,60 L78,60 Z</string>
+    <string name="opening_muso">Opening Muso</string>
+    <string name="startup_slow">Muso is taking longer than usual to open. You can wait or try again.</string>
+    <string name="startup_error">Muso couldn’t open your library. Close the app and open it again.</string>
+    <string name="webview_update">Update Android System WebView in Google Play, then reopen Muso.</string>
+    <string name="retry_launch">Try again</string>
+    <style name="AppTheme" parent="@style/MusoBase" />
+    <style name="MusoBase" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowActionModeOverlay">true</item>
-        <item name="android:colorAccent">#D5F97D</item>
-        <item name="android:windowBackground">#101218</item>
+        <item name="android:colorAccent">@color/muso_lime</item>
+        <item name="android:statusBarColor">@color/icon_background</item>
+        <item name="android:navigationBarColor">@color/icon_background</item>
+        <item name="android:windowBackground">@drawable/launch_screen</item>
     </style>
 </resources>

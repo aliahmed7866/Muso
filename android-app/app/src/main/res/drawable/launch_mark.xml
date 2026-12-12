@@ -1,0 +1,9 @@
+<!-- Centre the launcher path (57,54) on a 288dp splash canvas.
+     The visible equaliser measures 108 by 104dp. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp" android:height="288dp"
+    android:viewportWidth="144" android:viewportHeight="144">
+    <group android:translateX="15" android:translateY="18">
+        <path android:fillColor="@color/muso_lime" android:pathData="@string/muso_mark_path" />
+    </group>
+</vector>

@@ -14,6 +14,10 @@
   });
   const native = window.MusoAndroid = {
     state: {}, onState: null, shared: '',
+    present() {
+      // This handshake is independent of the playback command queue.
+      return call('present').catch(() => {});
+    },
     resolve(id, result, error) {
       const task = pending.get(String(id));
       if (!task) return;

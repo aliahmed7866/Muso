@@ -1,0 +1,8 @@
+<resources>
+    <style name="AppTheme" parent="@style/MusoBase">
+        <item name="android:windowBackground">@color/icon_background</item>
+        <item name="android:windowSplashScreenBackground">@color/icon_background</item>
+        <!-- This platform attribute also accepts a still vector. -->
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/launch_mark</item>
+    </style>
+</resources>

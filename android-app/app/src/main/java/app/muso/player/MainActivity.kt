@@ -7,8 +7,11 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.view.Gravity
 import android.view.View
 import android.webkit.*
+import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -31,7 +34,10 @@ import java.io.ByteArrayInputStream
 class MainActivity : ComponentActivity() {
     companion object { const val ORIGIN = "https://muso.android.localhost" }
     private lateinit var web: WebView
-    private lateinit var root: LinearLayout
+    private lateinit var root: FrameLayout
+    private lateinit var content: FrameLayout
+    private lateinit var cover: LinearLayout
+    private val slowLaunch = Runnable { launchError(R.string.startup_slow, retry = true) }
     private var controller: MediaController? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var destroyed = false
@@ -68,12 +74,20 @@ class MainActivity : ComponentActivity() {
         AudioImportManager.initialize(applicationContext)
         window.statusBarColor = Color.rgb(16, 18, 24)
         window.navigationBarColor = Color.rgb(16, 18, 24)
-        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.rgb(16, 18, 24)) }
+        // Keep the launch art centred on the window. Only the library follows
+        // changing cutout, keyboard and system bar insets.
+        root = FrameLayout(this).apply { setBackgroundResource(R.color.icon_background) }
+        content = FrameLayout(this).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
+        root.addView(content)
+        cover = layoutInflater.inflate(R.layout.launch, root, false) as LinearLayout
+        root.addView(cover)
         setContentView(root)
+        window.setBackgroundDrawableResource(R.color.icon_background)
+        root.postDelayed(slowLaunch, 30_000)
         root.post(transferWake)
-        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            content.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
         // Content insets may already be consumed by the decor view during adjustResize.
@@ -88,13 +102,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        val loading = TextView(this).apply {
-            text = "Muso\nGetting your music ready…"; textSize = 24f
-            setTextColor(Color.WHITE); setPadding(32, 64, 32, 32)
-        }
-        root.addView(loading)
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-            loading.text = "Update Android System WebView in Google Play, then reopen Muso."
+            launchError(R.string.webview_update)
             return
         }
         web = WebView(this).apply {
@@ -163,14 +172,48 @@ class MainActivity : ComponentActivity() {
                         try {
                             if (destroyed) return@addListener
                             controller = future.get()
-                            root.removeAllViews()
-                            root.addView(web, LinearLayout.LayoutParams(-1, -1))
+                            content.addView(web)
                             web.loadUrl("$ORIGIN/")
-                        } catch (error: Exception) { loading.text = "Could not start Muso. Close and reopen the app.\n${error.message}" }
+                        } catch (_: Exception) { launchError(R.string.startup_error, retry = true) }
                     }, ContextCompat.getMainExecutor(this))
                 }
-            } catch (error: Exception) { runOnUiThread { loading.text = "Could not start Muso.\n${error.message}" } }
+            } catch (_: Exception) { runOnUiThread { launchError(R.string.startup_error) } }
         }
+    }
+
+    private fun launchError(message: Int, retry: Boolean = false) {
+        if (destroyed || cover.parent == null) return
+        root.removeCallbacks(slowLaunch)
+        cover.removeAllViews()
+        cover.setBackgroundResource(R.color.icon_background)
+        cover.contentDescription = null
+        cover.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        val gap = (24 * resources.displayMetrics.density).toInt()
+        cover.addView(TextView(this).apply {
+            setText(message)
+            textSize = 17f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(gap, gap, gap, gap)
+        })
+        if (retry) cover.addView(Button(this).apply {
+            setText(R.string.retry_launch)
+            setOnClickListener { recreate() }
+        })
+    }
+
+    private fun revealLibrary() {
+        if (destroyed || cover.parent == null) return
+        // Page finish can precede the library query and playback restoration.
+        // Wait for Chromium to commit those changes before uncovering the WebView.
+        web.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
+            override fun onComplete(requestId: Long) {
+                if (destroyed || cover.parent == null) return
+                root.removeCallbacks(slowLaunch)
+                content.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                root.removeView(cover)
+            }
+        })
     }
 
     private fun blocked() = WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
@@ -182,6 +225,11 @@ class MainActivity : ComponentActivity() {
         if (!id.matches(Regex("[0-9]{1,12}"))) return
         val action = request.optString("action")
         val args = request.optJSONObject("args") ?: JSONObject()
+        if (action == "present") {
+            revealLibrary()
+            reply(id, JSONObject())
+            return
+        }
         if (action == "import") {
             try {
                 when (args.optString("op", "choose")) {
@@ -283,8 +331,9 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         destroyed = true
         root.removeCallbacks(transferWake)
+        root.removeCallbacks(slowLaunch)
         controllerFuture?.let { MediaController.releaseFuture(it) }
-        if (::web.isInitialized) { root.removeView(web); web.destroy() }
+        if (::web.isInitialized) { content.removeView(web); web.destroy() }
         super.onDestroy()
     }
 }

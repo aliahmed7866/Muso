@@ -25,7 +25,7 @@ async function until(predicate) {
     d.getElementById('dialog').showModal = function(){this.open=true;};
     d.getElementById('dialog').close = function(){this.open=false;};
     const token = d.querySelector('meta[name=muso-token]').content;
-    const calls = [];
+    const calls = [], presentations = [];
     let transfer = {phase:'idle'}, phoneImport = {phase:'idle'};
     const state = {ids:[], index:0, current:'', position:0, duration:120, playing:false, repeat:0, shuffle:false, sound:{}, sleepUntil:0, sleepAfterSong:false};
     w.HTMLMediaElement.prototype.play = () => { throw new Error('Android must not play browser audio'); };
@@ -34,7 +34,10 @@ async function until(predicate) {
       setTimeout(async () => {
         try {
           let result;
-          if (action === 'api') {
+          if (action === 'present') {
+            presentations.push({status:d.getElementById('status').textContent, songs:d.querySelectorAll('.track').length});
+            result = {};
+          } else if (action === 'api') {
             const response = await fetch(url + '/api/' + args.path, {method:args.method, headers:{'X-Muso-Token':token,'Content-Type':'application/json'}, body:args.body ? JSON.stringify(args.body):undefined});
             result = {status:response.status, data:await response.json()};
           } else if (action === 'import') {
@@ -83,6 +86,9 @@ async function until(predicate) {
     const click = async text => { const el=[...d.querySelectorAll('button')].find(b=>(b.getAttribute('aria-label')||b.textContent)===text);assert.ok(el,text);el.click();await wait(30);};
     const back = (handled = true) => assert.equal(w.MusoAndroid.handleBack(), handled);
     const heading = () => d.getElementById('heading').textContent;
+    await until(()=>presentations.length===1);
+    assert.match(presentations[0].status,/On this device/);
+    assert.equal(presentations[0].songs,4,'Keep the native cover until the library is populated');
     const opsBeforeBack = calls.filter(c => c.op && c.op !== 'state').length;
     await click('Playlists');
     d.querySelector('.playlist-card').click(); await until(() => heading() === 'Sample playlist');
@@ -311,6 +317,7 @@ async function until(predicate) {
     console.log('PASS: discovery settings persist through native bridge; Back protects edits; cancel, exclusions and sources');
     console.log('PASS: remembered personal mixes, continuous-play opt-in and clear, custom and extended sleep timers');
     console.log('PASS: offline mix preview, native play order, repeat reset and playlist saving');
+    assert.equal(presentations.length,1,'Navigation and playback must never restart the splash screen');
     console.log('PASS: Next + repeat race;  Android Back, library hierarchy and playback preservation; transfer preview, explicit start, progress, reconnect, results and retry; native bridge, full library, controls, queue, background state reconciliation, no web audio, refresh preservation');
   } catch (error) {console.error(logs);throw error;}
   finally {dom?.window.close();server.kill('SIGTERM');}
