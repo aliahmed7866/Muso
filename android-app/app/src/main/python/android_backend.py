@@ -32,7 +32,8 @@ def start(root, assets, worker=True):
     _web.static_folder = str(Path(assets) / 'static')
     _store = _web.extensions['store']
     import taste
-    _store.sound = taste.load(assets, root)
+    _store.starter_enabled = (Path(assets) / 'starter.flag').is_file()
+    _store.sound = None if _store.starter_enabled else taste.load(assets, root)
     # Discovery remains opt-in on a fresh Android install, avoiding unexpected downloads.
     with _store.db() as db:
         db.execute("INSERT OR IGNORE INTO preferences VALUES ('discovery','0')")

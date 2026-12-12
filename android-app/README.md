@@ -1,6 +1,12 @@
-# Muso Android 11.5.0
+# Muso Android 11.5
 
 This APK bundles the existing Muso interface and Flask library logic in the app with Chaquopy. Requests run in process: **no Termux, localhost server, port, shell or separate installation is required**. Native Media3 ExoPlayer and a MediaSessionService own audio playback, the queue, media notification, Bluetooth transport, audio focus, headphones disconnect handling, sleep timers and listening counts. Closing/recreating the screen does not own or stop music.
+
+## Muso Starter 11.5.1
+
+Build with `gradle :app:assemblePhoneRelease -PmusoStarter=true` from this directory. Android builds on GitHub branches ending in `-starter` also select this edition. The resulting app installs separately as `app.muso.player.starter`. Sign the release APK without adding any personal profile.
+
+On an empty first launch, choose one or more styles and tap **Download 5 songs** or **Skip**. Keep Muso open while it looks for studio recordings. Availability depends on the source. Retry requests only the songs still missing. Stop keeps saved tracks. Daily downloads remain off until explicitly enabled.
 
 ## What's new in 11.5.0
 

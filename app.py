@@ -101,6 +101,10 @@ def embedded_cover(path, modified_ns):
         return None
 
 
+STARTER_STYLES = ('Pop', 'Indie', 'R&B', 'Desi Pop', 'Hip Hop', 'Soft Rock')
+STARTER_SIZE = 5
+
+
 class Store:
     def __init__(self, root):
         self.root = Path(root).expanduser().resolve()
@@ -112,6 +116,7 @@ class Store:
         self.discovery_changed = threading.Event()
         self.discovery_cache = {}
         self.sound = None
+        self.starter_enabled = False
         with self.db() as db:
             db.executescript(SCHEMA)
             db.execute('BEGIN IMMEDIATE')
@@ -350,12 +355,46 @@ class Store:
         manual = db.execute('SELECT status,added,message FROM discovery_requests WHERE id=1').fetchone()
         seed = db.execute("""SELECT t.id,t.title,t.artist FROM tracks t
                              JOIN preferences p ON p.value=t.id WHERE p.key='discovery_seed'""").fetchone()
-        return dict(enabled=not setting or setting[0] == '1', added=added, limit=config['daily_limit'],
+        status = dict(enabled=not setting or setting[0] == '1', added=added, limit=config['daily_limit'],
                     sound=self.sound.summary() if self.sound else [],
                     settings=config, batch_size=config['batch_size'],
                     seed=dict(seed) if seed else None,
                     revision=revisions.get('discovery_revision', ''), token=revisions.get('discovery_token', ''),
                     manual=dict(manual) if manual else dict(status='idle', added=0, message=''))
+
+        if self.starter_enabled:
+            starter = self.starter_status(db, status)
+            if starter:
+                status['starter'] = starter
+                if status['manual']['status'] in ('queued', 'running'):
+                    status['batch_size'] = STARTER_SIZE
+        return status
+
+    @staticmethod
+    def starter_status(db, status):
+        # Match the active manual request by token. An unrelated batch, cancellation
+        # or later settings change must never resurrect the first-run offer.
+        row = db.execute("SELECT value FROM preferences WHERE key='starter_mix'").fetchone()
+        if not row:
+            if (status['manual']['status'] != 'idle' or status['enabled'] or status['revision']
+                    or db.execute('SELECT 1 FROM tracks LIMIT 1').fetchone()
+                    or db.execute('SELECT 1 FROM jobs LIMIT 1').fetchone()
+                    or db.execute('SELECT 1 FROM playlists LIMIT 1').fetchone()):
+                return None
+            selected = STARTER_STYLES[:3]
+        elif row[0]:
+            try:
+                saved = json.loads(row[0])
+            except ValueError:
+                return None
+            if not isinstance(saved, dict) or not status['token'] or saved.get('token') != status['token']:
+                return None
+            selected = saved.get('styles')
+            if not isinstance(selected, list) or not selected or any(style not in STARTER_STYLES for style in selected):
+                return None
+        else:
+            return None
+        return dict(styles=selected, choices=STARTER_STYLES, target=STARTER_SIZE)
 
     @staticmethod
     def can_discover(status, manual, context=None):
@@ -628,6 +667,43 @@ def create_app(data_dir=None):
             db.execute('BEGIN IMMEDIATE')
             store.stop_discovery(db, 'Batch stopped. Songs already saved are kept.')
             return jsonify(store.discovery_status(db))
+
+    @app.post('/api/starter')
+    def starter_mix():
+        if not store.starter_enabled:
+            abort(404, 'Starter setup is unavailable.')
+        data = body()
+        with store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            status = store.discovery_status(db)
+            if not status.get('starter') or data.get('token') != status['token']:
+                abort(409, 'This mix has already changed. Return to your library.')
+            request_state = status['manual']
+            running = request_state['status'] in ('queued', 'running')
+            action = data.get('action')
+            if action == 'dismiss':
+                if running:
+                    store.stop_discovery(db, 'Starter mix stopped. Your saved songs are still available.')
+                db.execute("INSERT OR REPLACE INTO preferences VALUES ('starter_mix','')")
+                return jsonify(store.discovery_status(db))
+            if action != 'download':
+                abort(400, 'Choose whether to download a starter mix.')
+            if running:
+                return jsonify(status), 202
+            styles = data.get('styles')
+            if (not isinstance(styles, list) or not 1 <= len(styles) <= len(STARTER_STYLES)
+                    or any(style not in STARTER_STYLES for style in styles) or len(set(styles)) != len(styles)):
+                abort(400, 'Choose one or more of the listed styles.')
+            # Retry only the unsaved part, including after re-opening the app.
+            if request_state['added'] >= STARTER_SIZE:
+                abort(409, 'Your starter mix is complete.')
+            token = uuid.uuid4().hex
+            db.executemany("INSERT OR REPLACE INTO preferences VALUES (?,?)", [
+                ('discovery_seed', ''), ('discovery_token', token),
+                ('starter_mix', json.dumps(dict(token=token, styles=styles)))])
+            db.execute("INSERT OR REPLACE INTO discovery_requests VALUES (1,'queued',?,'')",
+                       (request_state['added'],))
+            return jsonify(store.discovery_status(db)), 202
 
     @app.post('/api/discovery/run')
     def request_discovery():

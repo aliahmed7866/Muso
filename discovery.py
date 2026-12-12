@@ -241,13 +241,15 @@ def discovery_queries(seeds, blocked_artists, rng, config=None, *, from_song=Fal
     return queries[:9]
 
 
-def cached_search(store, query, config=None):
+def cached_search(store, query, config=None, *, batch=None):
     # One worker owns this small cache. Every reuse still applies current exclusions,
     # library membership and duplicate checks. Separate caches for different version choices.
     now = time.monotonic()
     store.discovery_cache = {q: v for q, v in store.discovery_cache.items() if now - v[0] < 300}
     options = recordings.options(config or DEFAULT_SETTINGS)
     cache_key = (query, options['versions']) if options else query
+    if batch:  # A starter retry should search again, even after an empty result.
+        cache_key = (batch, cache_key)
     if cache_key not in store.discovery_cache:
         results = importer.search(query, **options)
         if len(store.discovery_cache) >= 24:
@@ -265,7 +267,14 @@ def run(store, day, manual=False, context=None, *, review=False):
         if not review and not store.can_discover(store.discovery_status(db), manual, context):
             return
         config = context['settings']
-        seeds = seeds_for(db, config)
+        starter = context.get('starter') if manual else None
+        if starter:
+            # Keep the first mix separate from regular discovery settings.
+            # Reuse the same short set of style searches as each song arrives.
+            config = dict(DEFAULT_SETTINGS, focus=', '.join(starter['styles']), profile_mode='off')
+            seeds = []
+        else:
+            seeds = seeds_for(db, config)
         seed_id = ''
         if manual:
             requested = db.execute("SELECT value FROM preferences WHERE key='discovery_seed'").fetchone()
@@ -324,7 +333,12 @@ def run(store, day, manual=False, context=None, *, review=False):
             if result:
                 return result
         try:
-            entries = importer.search(query, **recordings.options(config)) if review else cached_search(store, query, config)
+            if review:
+                entries = importer.search(query, **recordings.options(config))
+            elif starter:
+                entries = cached_search(store, query, config, batch=context['token'])
+            else:
+                entries = cached_search(store, query, config)
         except importer.ImportFailure as exc:
             failures.append(exc)
             continue

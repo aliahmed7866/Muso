@@ -959,6 +959,88 @@ function discoveryHelp() {
   modal('How discovery works', content);
 }
 
+// Only the shareable edition opts into this card. Starting a mix is a
+// deliberate action, independent of the recurring discovery switch.
+function starterMixCard(state) {
+  const {manual, starter, token} = state;
+  const busy = ['queued', 'running'].includes(manual.status);
+  const left = Math.max(0, starter.target - manual.added);
+  const choosing = !busy && left > 0 && !tracks.length;
+  const selectedStyles = new Set(starter.styles);
+  const card = node('section', undefined, 'starter-card' + (choosing ? ' welcome' : ''));
+  card.setAttribute('aria-label', 'Starter mix');
+  const message = node('p', '', 'starter-message');
+  message.setAttribute('role','status');
+  const actions = node('div',undefined,'starter-actions');
+  const failed = manual.status === 'failed' || (manual.status === 'done' && left > 0);
+  let submitting = false;
+  async function choose(action) {
+    if (submitting) return;
+    submitting = true;
+    const buttons = [...card.querySelectorAll('button')];
+    buttons.forEach(item => item.disabled = true);
+    try {
+      await api('starter','POST',{action, token, styles:[...selectedStyles]});
+      await refresh({prune:false});
+    } catch(error) {
+      // An interrupted response can still mean the worker accepted the request.
+      try { await refresh({prune:false}); } catch {}
+      toast(error.message);
+    } finally {
+      submitting = false;
+      if (card.isConnected) buttons.forEach(item => item.disabled = false);
+    }
+  }
+  if (!tracks.length) {
+    $('heading').textContent = 'Your first mix.';
+    $('eyebrow').textContent = 'WELCOME TO MUSO';
+    $('summary').textContent = busy ? 'Finding music for you' : 'No backup needed';
+  }
+  const download = button(failed ? 'Try again' : 'Download ' + left + (left === 1 ? ' song' : ' songs'),
+    () => choose('download'), 'primary');
+  download.prepend(icon('download'));
+  if (choosing) {
+    const head = node('strong', 'What do you like?');
+    const styles = node('div',undefined,'starter-choices');
+    styles.setAttribute('role','group');
+    styles.setAttribute('aria-label','Music styles');
+    for (const label of starter.choices) {
+      const choice = button(label, () => {
+        if (selectedStyles.has(label)) selectedStyles.delete(label);
+        else selectedStyles.add(label);
+        choice.setAttribute('aria-pressed',selectedStyles.has(label));
+        download.disabled = !selectedStyles.size;
+        message.textContent = selectedStyles.size ? '' : 'Choose a style to start.';
+      });
+      choice.setAttribute('aria-pressed',selectedStyles.has(label));
+      styles.append(choice);
+    }
+    card.append(head, styles, node('p','Muso will look for up to five studio tracks to save on this phone. Wi-Fi is best. Daily downloads stay off.','starter-hint'));
+  } else {
+    const title = node('strong',left ? 'Starter mix' : 'Your mix is ready');
+    const count = node('span', manual.added + ' of ' + starter.target + ' saved');
+    const top = node('div', undefined, 'starter-progress');
+    top.append(title,count);
+    const bar = node('progress');
+    bar.setAttribute('aria-label','Starter songs saved');
+    bar.max = starter.target;
+    bar.value = manual.added;
+    card.append(top,bar);
+  }
+  if (busy) {
+    message.textContent = tracks.length ? 'You can play saved songs now.' : 'Looking for studio recordings. Keep Muso open while it downloads.';
+  } else if (failed) {
+    message.textContent = manual.status === 'failed'
+      ? 'Some songs couldn’t be saved. Check your connection or try again later.'
+      : choosing ? 'No studio matches found. Try another style.' : 'No more studio matches. Try again later.';
+  }
+  if (left && !busy) actions.append(download);
+  const exit = button(busy ? 'Stop' : manual.status === 'idle' ? 'Skip' : 'Done', () => choose('dismiss'), 'quiet');
+  actions.append(exit);
+  card.append(message,actions);
+  $('body').append(card);
+}
+
 function renderView() {
   updateDailyControls = null;
   const smartList = smartLists.find(item => item.id === view);
@@ -988,6 +1070,10 @@ function renderView() {
   } else hero.style.removeProperty('--panorama');
   document.body.classList.toggle('has-sound-card', view === 'discover' && Boolean(daily?.sound?.length));
   document.body.classList.remove('is-filtering', 'show-results');
+  if (view === 'library' && daily?.starter && !selecting && !filter && !activeMix && browseBy === 'songs') {
+    starterMixCard(daily);
+    if (!tracks.length) return;
+  }
   if (view === 'playlists') {
     renderPlaylists();
     return;

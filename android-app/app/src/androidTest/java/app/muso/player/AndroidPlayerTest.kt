@@ -287,6 +287,23 @@ class AndroidPlayerTest {
         assertEquals("2026.11.23", com.chaquo.python.Python.getInstance()
             .getModule("yt_dlp.version").get("__version__").toString())
         assertEquals("42", ChallengeRuntime.evaluate("console.log(6 * 7)"))
+        if (context.packageName.startsWith("app.muso.player.starter")) {
+            val intro = ActivityScenario.launch(MainActivity::class.java)
+            try {
+                waitFor {
+                    try {
+                        webResult(intro, "document.querySelectorAll('.starter-choices button').length") == "6"
+                    } catch (_: NullPointerException) { false }
+                }
+                waitFor {
+                    webResult(intro, "libraryReady && daily.manual.status === 'idle' && !daily.enabled && !daily.sound.length && !tracks.length") == "true"
+                }
+                assertEquals("3", webResult(intro, "document.querySelectorAll('.starter-choices [aria-pressed=true]').length"))
+                onWebView().withElement(findElement(Locator.CSS_SELECTOR, ".starter-card .quiet")).perform(webClick())
+                waitFor { webResult(intro, "!daily.starter && !document.querySelector('.starter-card')") == "true" }
+                assertEquals("true", webResult(intro, "daily.manual.status === 'idle' && !daily.enabled"))
+            } finally { intro.close() }
+        }
         val first = wav("Android first", 2, 440.0)
         val second = wav("Android second", 30, 880.0)
         val id1 = JSONObject(backend.callAttr("import_file", first.absolutePath, first.name).toString()).getString("id")

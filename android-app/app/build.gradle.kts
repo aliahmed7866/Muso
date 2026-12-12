@@ -4,12 +4,21 @@ plugins {
     id("com.chaquo.python")
 }
 val personalBuild = providers.gradleProperty("musoPersonal").map { it.toBoolean() }.getOrElse(true)
+// The shareable edition is a separate install. Keep ordinary personal builds unchanged.
+val starterBuild = providers.gradleProperty("musoStarter").map { it.toBoolean() }
+    .orElse(providers.environmentVariable("GITHUB_REF_NAME").map { it.endsWith("-starter") })
+    .getOrElse(false)
+val appLabel = if (starterBuild) "Muso Starter" else "Muso"
 val prepareCore by tasks.registering(Sync::class) {
     from("../..") { include("app.py", "importer.py", "discovery.py", "backup.py", "recordings.py", "taste.py") }
     into(layout.buildDirectory.dir("generated/python"))
 }
 val prepareWeb by tasks.registering(Sync::class) {
-    from("../..") { include("static/**", "templates/**") }
+    from("../..") {
+        include("static/**", "templates/**")
+        exclude("**/sound.json", "**/starter.flag")
+    }
+    if (starterBuild) from("src/starter") { include("starter.flag") }
     from("../../backup.py") { into("transfer"); rename { "Muso-transfer.py" } }
     into(layout.buildDirectory.dir("generated/assets/web"))
 }
@@ -17,12 +26,12 @@ android {
     namespace = "app.muso.player"
     compileSdk = 35
     defaultConfig {
-        applicationId = if (personalBuild) "app.muso.player.personal" else "app.muso.player"
+        applicationId = if (starterBuild) "app.muso.player.starter" else if (personalBuild) "app.muso.player.personal" else "app.muso.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "11.5.0"
-        manifestPlaceholders["musoAppLabel"] = "Muso"
+        versionCode = if (starterBuild) 23 else 22
+        versionName = if (starterBuild) "11.5.1" else "11.5.0"
+        manifestPlaceholders["musoAppLabel"] = appLabel
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     // Chaquopy packages Python native components per flavor, including its assets.
@@ -42,7 +51,7 @@ android {
     buildTypes.getByName("debug") {
         applicationIdSuffix = if (personalBuild) "" else ".debug"
         versionNameSuffix = if (personalBuild) "" else "-dev"
-        manifestPlaceholders["musoAppLabel"] = "Muso"
+        manifestPlaceholders["musoAppLabel"] = appLabel
     }
     sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/assets"))
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
