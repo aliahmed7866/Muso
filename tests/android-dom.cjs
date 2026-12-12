@@ -131,6 +131,11 @@ async function until(predicate) {
     await click('Play all');
     await until(() => state.playing);
     assert.equal(state.ids.length-state.index,4);
+    const artPath = () => d.querySelector('#now-cover img')?.getAttribute('src');
+    const artFor = id => '/art/' + id.charCodeAt(0).toString(16);
+    await until(()=>artPath()===artFor(state.current));
+    assert.ok(d.documentElement.classList.contains('illustrated-player'));
+    const initialArt = d.querySelector('#now-cover img');
     const initialIndex=state.index;
     const playing=state.current;
     const playingQueue = [...state.ids];
@@ -144,6 +149,8 @@ async function until(predicate) {
     await click('Refresh');assert.equal(state.current,playing);assert.equal(state.playing,true);
     await click('Open Now Playing');
     assert.equal(d.getElementById('np-title').textContent,d.getElementById('now-title').textContent);
+    assert.equal(d.querySelector('#np-cover img').getAttribute('src'),artPath());
+    assert.equal(d.querySelector('#now-cover img'),initialArt,'Reopening and pausing must reuse the current sleeve');
     d.getElementById('np-next').click();await until(()=>state.current!==playing);
     assert.equal(calls.at(-1).op,'next');
     assert.equal(state.index,initialIndex+1);
@@ -152,6 +159,10 @@ async function until(predicate) {
     await w.MusoAndroid.poll();
     assert.equal(d.getElementById('now-title').textContent,['Amber','Blue','Coral','Dawn'][Number(state.current)]);
     assert.equal(d.getElementById('elapsed').textContent,'0:19');
+    assert.equal(artPath(),artFor(state.current));
+    assert.equal(d.querySelector('#np-cover img').getAttribute('src'),artPath());
+    assert.notEqual(initialArt.getAttribute('src'),artPath());
+    console.log('PASS: native and full player artwork, cached transport controls and background updates');
     d.getElementById('dialog').close();
     await click('Add music');
     await click('Choose audio files');
@@ -171,7 +182,9 @@ async function until(predicate) {
     await click('Transfer & backup');
     assert.ok(d.querySelector('.transfer-guide').textContent.includes('Save Termux export tool'));
     await click('Copy command');
-    assert.equal(calls.at(-1).text,'python ~/storage/downloads/Muso-transfer.py');
+    const copy = calls.filter(c => c.action==='transfer' && c.op==='copy');
+    assert.equal(copy.length,1);
+    assert.equal(copy[0].text,'python ~/storage/downloads/Muso-transfer.py');
     await click('Choose backup ZIP');
     assert.equal(d.querySelector('.transfer-stats dd').textContent,'100');
     assert.equal(calls.filter(c=>c.action==='transfer'&&c.op==='start').length,0,'Preview must not start importing');

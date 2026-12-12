@@ -1241,6 +1241,50 @@ function renderView() {
   renderList();
 }
 
+// Keep the in-app surfaces in sync with the Android session. The seed is a
+// 32-bit hash of the local id. Neither the title nor a file path leaves the app.
+const playerPalettes = [
+  ['#653456','#ffcca4'], ['#184d53','#8df3dc'], ['#50396e','#ecc6ff'], ['#343e68','#ffceb8'],
+  ['#164941','#c3f8ac'], ['#652740','#ffbf98'], ['#21396b','#b3e7ff'], ['#59364a','#ffdbac']
+];
+function playerTitle(track) {
+  const title = track?.title?.trim() || '', artist = track?.artist?.trim();
+  if (!artist || title.slice(0,artist.length).toLowerCase() !== artist.toLowerCase()) return title;
+  const rest = title.slice(artist.length);
+  return /^ [-–—] /.test(rest) ? rest.slice(3).trim() || title : title;
+}
+
+function playerArt(element, track) {
+  if (!native) return coverArt(element,track);
+  const id = track?.id || '';
+  if (element.dataset.coverId === id) return;
+  element.dataset.coverId = id;
+  element.replaceChildren();
+  element.classList.remove('embedded');
+  element.setAttribute('aria-hidden','true');
+  const root = document.documentElement;
+  if (!id) {
+    root.classList.remove('illustrated-player');
+    for (const name of ['--scene','--scene-tone','--scene-accent']) root.style.removeProperty(name);
+    return;
+  }
+  let key = 0;
+  for (let i = 0; i < id.length; i++) key = (Math.imul(key,31) + id.charCodeAt(i)) | 0;
+  const url = '/art/' + (key >>> 0).toString(16);
+  const [tone,accent] = playerPalettes[key & 7];
+  root.style.setProperty('--scene-tone', tone);
+  root.style.setProperty('--scene-accent', accent);
+  root.style.setProperty('--scene', 'url("' + url + '")');
+  root.classList.add('illustrated-player');
+  const image = node('img');
+  image.alt = '';
+  image.decoding = 'async';
+  image.onload = () => { if (image.parentNode === element) element.classList.add('embedded'); };
+  image.onerror = () => image.remove();
+  image.src = url;
+  element.append(image);
+}
+
 const missingCovers = new Set();
 function coverArt(element, track) {
   const id = track?.id || '';
@@ -2367,10 +2411,10 @@ function toggle() {
 function player() {
   const track = trackById(current);
   $('sound').classList.toggle('on', sound.settings.enabled);
-  coverArt($('now-cover'), track);
+  playerArt($('now-cover'), track);
   document.body.classList.toggle('has-current', Boolean(track));
   document.body.classList.toggle('has-playback', Boolean(track || queue.length));
-  $('now-title').textContent = track?.title || 'Your next favourite awaits';
+  $('now-title').textContent = playerTitle(track) || 'Your next favourite awaits';
   $('now-artist').textContent = track?.artist || (queue.length ? queue.length + ' songs queued' : 'Choose a song to get started');
   $('play').replaceChildren(icon(audio.paused ? 'play' : 'pause'));
   $('play').setAttribute('aria-label', audio.paused ? 'Play' : 'Pause');
@@ -2489,8 +2533,8 @@ function nowPlaying() {
 function updateNowPlaying() {
   if (!$('np-title')) return;
   const track = trackById(current);
-  coverArt($('np-cover'), track);
-  $('np-title').textContent = track?.title || 'Ready when you are';
+  playerArt($('np-cover'), track);
+  $('np-title').textContent = playerTitle(track) || 'Ready when you are';
   $('np-artist').textContent = [track?.artist, track?.album].filter(Boolean).join(' · ') || 'Press play to start your queue';
   const notice = $('np-status');
   notice.hidden = !native || !native.state.error && !native.state.buffering;

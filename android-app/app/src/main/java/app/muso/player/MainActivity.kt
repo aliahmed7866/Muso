@@ -124,7 +124,15 @@ class MainActivity : ComponentActivity() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
                 if (request.url.scheme != "https" || request.url.host != "muso.android.localhost" || request.url.port != -1 || request.method != "GET") return blocked()
                 return try {
-                    val asset = EmbeddedEngine.start(this@MainActivity).get().callAttr("asset", request.url.path ?: "/").asList()
+                    val path = request.url.path ?: "/"
+                    if (path.startsWith("/art/")) {
+                        val key = path.removePrefix("/art/")
+                        if (!key.matches(Regex("[0-9a-f]{1,8}"))) return blocked()
+                        return WebResourceResponse("image/jpeg", null, 200, "OK", mapOf(
+                            "Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff"
+                        ), ByteArrayInputStream(MusoArtwork.webImage(key)))
+                    }
+                    val asset = EmbeddedEngine.start(this@MainActivity).get().callAttr("asset", path).asList()
                     WebResourceResponse(asset[0].toString(), "UTF-8", 200, "OK", mapOf(
                         "Content-Security-Policy" to "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'none'; connect-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'self'",
                         "Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff"

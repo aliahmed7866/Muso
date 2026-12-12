@@ -126,7 +126,7 @@ class PlaybackService : MediaSessionService() {
             }
         })
         val launch = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        session = MediaSession.Builder(this, player).setSessionActivity(launch).setCallback(object : MediaSession.Callback {
+        session = MediaSession.Builder(this, player).setBitmapLoader(MusoArtwork).setSessionActivity(launch).setCallback(object : MediaSession.Callback {
             override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
                 if (controller.packageName != packageName && !controller.isTrusted) return MediaSession.ConnectionResult.reject()
                 val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
@@ -150,16 +150,30 @@ class PlaybackService : MediaSessionService() {
         handler.post(tick)
     }
 
+    // Keep the stored title intact. A prefix belongs on a separate artist line
+    // only when it exactly matches the artist and has a spaced separator.
+    private fun playerTitle(title: String, artist: String): String {
+        if (!title.startsWith(artist, ignoreCase = true)) return title
+        val tail = title.substring(artist.length)
+        return if (tail.startsWith(" - ") || tail.startsWith(" – ") || tail.startsWith(" — "))
+            tail.drop(3).trim().ifBlank { title } else title
+    }
+
     private fun parseItems(values: JSONArray): List<MediaItem> {
         require(values.length() <= 10000)
         val folder = File(filesDir, "library/media").canonicalFile
         return (0 until values.length()).mapNotNull { index ->
             val item = values.getJSONObject(index)
             val path = File(item.getString("path")).canonicalFile
-            if (path.parentFile != folder || !path.isFile) null else MediaItem.Builder()
-                .setMediaId(item.getString("id")).setUri(Uri.fromFile(path))
-                .setMediaMetadata(MediaMetadata.Builder().setTitle(item.optString("title", "Untitled"))
-                    .setArtist(item.optString("artist", "Unknown artist")).setAlbumTitle(item.optString("album"))
+            if (path.parentFile != folder || !path.isFile) return@mapNotNull null
+            val id = item.getString("id")
+            val artist = item.optString("artist").trim().ifBlank { "Unknown artist" }
+            val title = item.optString("title").trim().ifBlank { "Untitled" }
+            MediaItem.Builder().setMediaId(id).setUri(Uri.fromFile(path))
+                .setMediaMetadata(MediaMetadata.Builder()
+                    .setTitle(playerTitle(title, artist))
+                    .setArtist(artist).setAlbumTitle(item.optString("album"))
+                    .setArtworkUri(MusoArtwork.uri(id))
                     .setIsPlayable(true).build()).build()
         }
     }
@@ -214,8 +228,9 @@ class PlaybackService : MediaSessionService() {
                     val fresh = available[item.mediaId]
                     if (fresh == null) {
                         player.removeMediaItem(index)
-                    } else if (fresh.localConfiguration?.uri != item.localConfiguration?.uri) {
-                        // An approved replacement keeps its track ID and changes only the audio file.
+                    } else if (fresh.localConfiguration?.uri != item.localConfiguration?.uri ||
+                        fresh.mediaMetadata != item.mediaMetadata) {
+                        // Update edits on the system card as well as replaced files.
                         player.replaceMediaItem(index, fresh)
                     }
                 }

@@ -657,3 +657,35 @@ body.keyboard-search main { padding: 0 16px 12px; }
   .smart-editor label:has(select) { grid-column: 1/-1; }
   .track-options .music-shortcuts>button { padding-inline: 8px; }
 }
+
+
+/* Player chrome uses colours from the same print as Android's media controls.
+   No animated effects or image filters on the playback surface. */
+.illustrated-player body.has-current footer {
+  background-color: #12151e;
+  background-image: linear-gradient(100deg, var(--scene-tone) 0%, #111522da 45%, #10132193 80%, #121626bf 100%), var(--scene);
+  background-position: center;
+  background-size: cover;
+  border-top-color: #ffffff26;
+  box-shadow: 0 -5px 24px #070b121c;
+}
+.illustrated-player :is(footer, .now-playing) .controls .play {
+  background: var(--scene-accent);
+  color: #121722;
+  box-shadow: 0 3px 14px #08081030;
+}
+.illustrated-player :is(footer, .now-playing) input[type=range] { accent-color: var(--scene-accent); }
+.illustrated-player :is(#now-cover, #np-cover).embedded {
+  filter: none; outline: 1px solid #ffffff25; outline-offset: -1px;
+  box-shadow: 0 4px 16px #070a1545;
+}
+.illustrated-player .now strong { color: #fff; font-weight: 700; }
+.illustrated-player :is(.now small,footer .progress small) { color: #f5f3ffde; }
+.illustrated-player footer .controls button:not(.play):not(.on),
+.illustrated-player footer #queue { color: #fff; }
+.illustrated-player dialog:has(.now-playing) {
+  background: radial-gradient(ellipse 145% 74% at 50% 0%, var(--scene-tone), transparent 95%), #171b23;
+  border-color: #ffffff22;
+}
+.illustrated-player .now-playing .now-details p { color: #d4d6e2; }
+.illustrated-player .now-playing .up-next small { color: var(--scene-accent); }

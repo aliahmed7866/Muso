@@ -1,6 +1,12 @@
-# Muso Android 11.1.1
+# Muso Android 11.2.0
 
 This APK bundles the existing Muso interface and Flask library logic in the app with Chaquopy. Requests run in process: **no Termux, localhost server, port, shell or separate installation is required**. Native Media3 ExoPlayer and a MediaSessionService own audio playback, the queue, media notification, Bluetooth transport, audio focus, headphones disconnect handling, sleep timers and listening counts. Closing/recreating the screen does not own or stop music.
+
+## What's new in 11.2.0
+
+Muso draws a small landscape for the current song. The Android media session, mini-player and Now Playing screen share the same illustration and palette. The lock screen and notification shade use the phone’s own layout, crop and colours. Android may show a thumbnail or a background.
+
+The illustration depends on the song’s local ID. It needs no artwork download, image files or album lookup. Only two recent 400 × 400 scenes are cached by Muso in memory. A queued song only needs a short key. The player drops an exact repeated artist prefix from the title line while leaving the saved tags alone.
 
 ## What's new in 11.1.1
 

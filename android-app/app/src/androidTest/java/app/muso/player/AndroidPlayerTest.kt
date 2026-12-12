@@ -191,6 +191,44 @@ class AndroidPlayerTest {
         }
     }
 
+    @Test fun generatedArtIsBoundedAndStable() {
+        val first = MusoArtwork.uri("city-lights")
+        val firstBitmap = MusoArtwork.loadBitmap(first).get(5, TimeUnit.SECONDS)
+        assertEquals(400, firstBitmap.width)
+        assertEquals(400, firstBitmap.height)
+        assertTrue(firstBitmap.byteCount <= 640000)
+        assertSame(firstBitmap, MusoArtwork.loadBitmap(first).get(5, TimeUnit.SECONDS))
+        val metadata = androidx.media3.common.MediaMetadata.Builder().setArtworkUri(first)
+            .setArtworkData(byteArrayOf(1, 2, 3), androidx.media3.common.MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+            .build()
+        assertSame(firstBitmap, MusoArtwork.loadBitmapFromMetadata(metadata)!!.get(5, TimeUnit.SECONDS))
+        val jpeg = MusoArtwork.webImage(first.schemeSpecificPart!!)
+        assertTrue(jpeg.size in 1..100000)
+        assertSame(jpeg, MusoArtwork.webImage(first.schemeSpecificPart!!))
+        for (i in 0..7) {
+            val art = MusoArtwork.loadBitmap(MusoArtwork.uri(i.toString())).get(5, TimeUnit.SECONDS)
+            assertFalse(art.sameAs(firstBitmap))
+            assertFalse(art.getPixel(30, 20) == art.getPixel(300, 220))
+        }
+        val redrawn = MusoArtwork.loadBitmap(first).get(5, TimeUnit.SECONDS)
+        assertNotSame(firstBitmap, redrawn)
+        assertTrue(firstBitmap.sameAs(redrawn))
+    }
+
+    @Suppress("DEPRECATION")
+    private fun platformArt(title: String): Boolean {
+        val notifications = context.getSystemService(android.app.NotificationManager::class.java)
+        for (entry in notifications.activeNotifications) {
+            val token = entry.notification.extras.getParcelable<android.media.session.MediaSession.Token>(
+                android.app.Notification.EXTRA_MEDIA_SESSION) ?: continue
+            val data = android.media.session.MediaController(context, token).metadata ?: continue
+            if (data.getString(android.media.MediaMetadata.METADATA_KEY_TITLE) != title) continue
+            val art = data.getBitmap(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART) ?: continue
+            if (art.width in 64..400 && art.height == art.width) return true
+        }
+        return false
+    }
+
     @Test fun fullAppAndNativeBackgroundQueue() {
         val backend = EmbeddedEngine.start(context).get(60, TimeUnit.SECONDS)
         assertTrue(ChallengeRuntime.supported())
@@ -281,7 +319,12 @@ class AndroidPlayerTest {
                 return SessionPayloads.take(response.extras.getString("payload")!!)
             }
             fun state() = command(JSONObject().put("op", "state"))
-            command(JSONObject().put("op", "load").put("items", items).put("current", id2))
+            val labelled = JSONArray(items.toString())
+            labelled.getJSONObject(1).put("artist", "Example Artist").put("title", "Example Artist - Khat")
+            command(JSONObject().put("op", "load").put("items", labelled).put("current", id2))
+            waitFor({ "Expected a cleaned title and artwork in Android's media session" }) { platformArt("Khat") }
+            assertEquals(MusoArtwork.uri(id2), main { controller.mediaMetadata.artworkUri })
+            assertNull(main { controller.getMediaItemAt(0).mediaMetadata.artworkData })
             command(JSONObject().put("op", "pause"))
             checkKeyboardSearch(scenario)
             assertFalse(state().getBoolean("autoContinue"))
@@ -343,6 +386,7 @@ class AndroidPlayerTest {
             // Stop the Activity's visible lifecycle: the service must own the next track.
             scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
             waitFor { state().optString("current") == id2 && state().optDouble("position") > 0.2 }
+            waitFor({ "Artwork missing after an automatic background transition" }) { platformArt("Android second") }
             val before = state().getDouble("position")
             scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
             scenario.recreate()
@@ -360,6 +404,17 @@ class AndroidPlayerTest {
                     onWebView().withElement(findElement(Locator.ID, "np-title")).check(webMatches(getText(), containsString("Android second")))
                     true
                 } catch (_: Throwable) { false }
+            }
+            val key = Integer.toHexString(id2.hashCode())
+            waitFor {
+                webResult(scenario, """
+                    (() => {
+                        const mini = document.querySelector('#now-cover img');
+                        const full = document.querySelector('#np-cover img');
+                        return !!mini && !!full && mini.naturalWidth === 400 && full.naturalWidth === 400 &&
+                          mini.src === full.src && mini.src.endsWith('/art/$key');
+                    })()
+                """.trimIndent()) == "true"
             }
             screenshot("now-playing", scenario)
             command(JSONObject().put("op", "seek").put("seconds", 5))
@@ -547,6 +602,7 @@ class AndroidPlayerTest {
                 assertEquals(1, resumed.getInt("index"))
                 assertEquals(2, resumed.getJSONArray("ids").length())
                 assertEquals(id2, resumed.getString("current"))
+                assertEquals(MusoArtwork.uri(id2), main { restoredController.mediaMetadata.artworkUri })
                 assertTrue(resumed.getDouble("position") >= 7)
                 assertFalse(resumed.getBoolean("playing"))
                 assertTrue(resumed.getBoolean("autoContinue"))
