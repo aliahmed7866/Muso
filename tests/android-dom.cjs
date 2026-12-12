@@ -151,8 +151,10 @@ async function until(predicate) {
     assert.equal(d.getElementById('np-title').textContent,d.getElementById('now-title').textContent);
     assert.equal(d.querySelector('#np-cover img').getAttribute('src'),artPath());
     assert.equal(d.querySelector('#now-cover img'),initialArt,'Reopening and pausing must reuse the current sleeve');
+    const beforeNext = calls.length;
     d.getElementById('np-next').click();await until(()=>state.current!==playing);
-    assert.equal(calls.at(-1).op,'next');
+    // A regular state poll may arrive in the same interval as the Next reply.
+    assert.deepEqual(calls.slice(beforeNext).filter(c=>c.op!=='state').map(c=>c.op), ['next']);
     assert.equal(state.index,initialIndex+1);
     // A transition made by the Android service is reflected without reloading the library.
     state.index=initialIndex+2;state.current=state.ids[state.index];state.position=19;
