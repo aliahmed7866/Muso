@@ -359,8 +359,9 @@ class AndroidPlayerTest {
                 })
             }
             waitFor { webResult(scenario, "!!document.querySelector('.copy-sheet .copy-error')") == "true" }
+            webResult(scenario, "document.querySelector('.copy-tabs button:last-child').click()")
+            waitFor { webResult(scenario, "!!document.querySelector('.copy-sheet textarea')") == "true" }
             webResult(scenario, """
-                document.querySelector('.copy-tabs button:last-child').click();
                 const sheetList = document.querySelector('.copy-sheet textarea');
                 sheetList.value = 'Artist A - First\nArtist B - Second';
                 sheetList.dispatchEvent(new Event('input'));

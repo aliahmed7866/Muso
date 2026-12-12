@@ -9,7 +9,7 @@ async function openTaste(first = false) {
   const config = daily.settings;
   const requestToken = daily.token;
   const data = tastePresets ||= await api('presets');
-  if (closeTaste || (first && (!source || requestToken !== daily.token))) return;
+  if (closeTaste || (first && (dialog.open || !source || requestToken !== daily.token))) return;
   const previous = config.focus.split(',').map(x => x.trim()).filter(Boolean);
   const picked = new Set(config.picks || []);
   const styles = new Set(source ? source.styles : config.profile_guide ? [] : previous);

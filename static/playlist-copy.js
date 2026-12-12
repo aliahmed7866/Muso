@@ -152,6 +152,40 @@ function copyBanner(playlist) {
   return banner;
 }
 
+// A new playlist with no saved audio should still look like a playlist.
+// Populate only the open view. The list stays local until the listener taps Find.
+async function showUnmatchedPlaylist(panel,pid) {
+  const revision=panel.revision=(panel.revision||0)+1;
+  if (!panel.children.length) panel.append(node('small','Checking your songs…','muted'));
+  try {
+    const data=await api('playlist-copies/'+pid);
+    if (!panel.isConnected || panel.revision!==revision) return;
+    const list=node('div',undefined,'copy-list');
+    const head=node('div',undefined,'copy-actions');
+    head.append(node('strong','In this playlist'),node('small','Choose a song to find','muted'));
+    panel.replaceChildren(head,list);
+    let shown=0;
+    const more=button('Show more songs',()=>show(shown+20),'quiet');
+    function show(limit) {
+      panel.shown=limit;
+      while (shown<Math.min(limit,data.items.length)) {
+        const row=data.items[shown++];
+        const line=copyRow(row,row.slot,()=>chooseCopySong(pid,row,null));
+        const art=node('span',undefined,'cover');
+        coverArt(art,{id:row.ref || row.artist+' '+row.title});
+        line.firstChild.replaceWith(art);
+        list.append(line);
+      }
+      more.hidden=shown===data.items.length;
+    }
+    show(panel.shown||12);
+    panel.append(more);
+  } catch(error) {
+    if (panel.isConnected && panel.revision===revision)
+      panel.replaceChildren(button('Show playlist songs',()=>copyDetails(pid),'quiet'));
+  }
+}
+
 async function copyDetails(pid,position = 0) {
   const shell = node('div',undefined,'copy-sheet');
   const path = 'playlist-copies/' + pid;
@@ -238,7 +272,7 @@ function chooseCopySong(pid,row,position) {
   const panel=node('div',undefined,'copy-sheet');
   const results=node('div',undefined,'copy-recordings');
   let busy=false;
-  const back=()=>copyDetails(pid,position);
+  const back=()=>position===null ? dialog.close() : copyDetails(pid,position);
   async function save(payload) {
     if (busy) return;
     busy=true; panel.inert=true;

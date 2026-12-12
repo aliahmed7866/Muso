@@ -70,3 +70,11 @@
  .keyboard-search #search-dock .search-field.offers-online>button:not(.look-online){right:46px}
  .keyboard-search #search-dock .search-field>button.look-online{font-size:0;gap:0;width:42px}
 }
+.copy-overview>.copy-actions{margin:22px 0 7px;align-items:baseline}
+.copy-overview>.copy-actions strong{font-size:17px;letter-spacing:-.025em}
+.copy-overview small{color:var(--muted);font-size:13px}
+.copy-overview .copy-row{grid-template-columns:44px minmax(0,1fr) auto;gap:12px;padding:12px 0}
+.copy-overview .copy-row .cover{width:44px;height:44px;border-radius:13px}
+.copy-overview .copy-row strong,.copy-overview .copy-row small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.copy-overview .copy-row strong{font-size:15px;margin-bottom:4px}
+.copy-overview>.quiet{width:100%;margin:10px auto;color:var(--accent)}

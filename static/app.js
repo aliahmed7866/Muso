@@ -1537,6 +1537,11 @@ function renderView() {
       tools.hidden=resultsCount.hidden=true;
       $('search-dock').hidden=true;
       $('summary').textContent=playlist.copy_info.total+' songs in your list';
+      if (playlist.copy_info.missing) {
+        const overview=node('div',undefined,'copy-overview');
+        $('body').append(overview);
+        showUnmatchedPlaylist(overview,playlist.id);
+      }
     }
   }
   $('body').append(tools, resultsCount, selectionBar, list, pages);
@@ -2607,6 +2612,8 @@ async function poll() {
     const jobsBefore = new Set(jobs.filter(j=>j.status==='done').map(j=>j.id));
     jobs = nextJobs;
     if (view === 'discover' && changed) updateResultActions();
+    const overview=changed && document.querySelector('.copy-overview');
+    if (overview) showUnmatchedPlaylist(overview,view);
     const newTrack = jobs.some(job => job.status === 'done' && job.track_id && !trackById(job.track_id));
     if (repaired) {
       await refresh();
