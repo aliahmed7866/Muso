@@ -1008,7 +1008,7 @@ function starterMixCard(state) {
   }
   const download = button('Try again', () => choose('download'), 'primary');
   download.prepend(icon('download'));
-  const title = node('strong',left ? 'Your first mix' : 'Your mix is ready');
+  const title = node('strong', !left ? 'Your mix is ready' : tracks.length ? 'Your first mix' : 'Downloads');
   const count = node('span', manual.added + ' of ' + starter.target + ' saved');
   const top = node('div', undefined, 'starter-progress');
   top.append(title,count);
