@@ -144,6 +144,7 @@ async function openTaste(first = false) {
     // Deal one example from each chosen genre before showing second picks.
     const matches = [...new Set([0,1,2,3].flatMap(i => related.map(names => names[i])).filter(Boolean))];
     const everyone = Object.keys(data.songs);
+    const searchable = new Map(everyone.map(a => [a, normaliseSearch(a + ' ' + data.songs[a])]));
     const sets = {'For you':matches.length ? matches : data.popular, Popular:data.popular, Trending:data.trending, All:everyone};
     const help = node('small', 'Song examples from Spotify · ' + data.month,'taste-source');
     function update() {
@@ -168,13 +169,19 @@ async function openTaste(first = false) {
       clear.hidden = !query;
       const term = normaliseSearch(query.trim());
       for (const option of tabs.children) option.setAttribute('aria-pressed', !term && option.textContent === tab);
-      const artists = term ? everyone.filter(a => normaliseSearch(a + ' ' + data.songs[a]).includes(term)) : sets[tab];
+      const words = term.split(/\s+/);
+      const artists = term ? everyone.filter(a => words.every(word => searchable.get(a).includes(word))) : sets[tab];
       choices.replaceChildren();
       for (const name of artists) {
         const option = button('', () => {
           if (picked.has(name)) picked.delete(name);
           else if (picked.size >= 3) { status.textContent = 'Remove a pick to choose another artist.'; return; }
-          else picked.add(name);
+          else {
+            picked.add(name);
+            update();
+            selectedList.scrollLeft = selectedList.scrollWidth;
+            return;
+          }
           update();
         }, 'artist-choice', name + ' · ' + data.songs[name]);
         option.dataset.artist = name;
