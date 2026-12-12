@@ -1751,7 +1751,10 @@ async function instantMix(seedId = '') {
     }
     for (const control of actions.children) control.disabled = !mix.length;
     preview.replaceChildren(...mix.map(track => {
-      const item = node('li'); item.append(node('strong', track.title), node('small', track.artist + (track.duration ? ' · ' + time(track.duration) : ''))); return item;
+      const item = node('li');
+      item.title = track.title + ' · ' + track.artist;
+      item.append(node('strong', track.title), node('small', track.artist + (track.duration ? ' · ' + time(track.duration) : '')));
+      return item;
     }));
   }
   styleFilter.onchange = mode.onchange = length.onchange = generate;
@@ -1879,7 +1882,7 @@ function managePlaylist(playlist) {
   }));
   renderDraft();
   const controls = node('div', undefined, 'playlist-editor-controls'); controls.append(save, status, reset);
-  if (modal('Edit playlist', controls, node('p', 'Drag on desktop or use the arrows to reorder. Save to keep your changes.', 'muted'), rows, actions)) {
+  if (modal('Edit playlist', controls, node('p', native ? 'Use the arrows to reorder, then save your playlist.' : 'Drag songs or use the arrows to reorder, then save your playlist.', 'muted'), rows, actions)) {
     dismissGuard = () => {
       if (busy) { toast('Saving your playlist…'); return false; }
       return !dirty() || confirm('Discard your unsaved playlist changes?');

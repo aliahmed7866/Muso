@@ -967,6 +967,26 @@ dialog:not(:has(.now-playing)) .dialog-head button { background:#111426ad; }
 .instant-mix .actions button { padding-inline:6px; border-radius:15px; }
 .mix-preview li::marker { color:var(--accent); font-size:13px; font-variant-numeric:tabular-nums; }
 .mix-preview strong { font-size:15px; }
+.mix-preview strong, .mix-preview small {
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden;
+}
+.playlist-editor-controls { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:center; }
+.playlist-editor-controls form { grid-column:1/-1; }
+.playlist-editor-controls form input { flex:1 1 120px; }
+.playlist-editor-controls .edit-status { line-height:1.5; font-size:13px; margin:0; }
+.playlist-editor-controls>button { color:var(--accent); background:var(--tint); }
+.playlist-editor-controls+p { font-size:14px; line-height:1.5; }
+.playlist-editor-controls~.actions { display:grid; grid-template-columns:1fr 1fr; margin-top:16px; }
+.playlist-editor-controls~.actions button { padding-inline:6px; font-size:13px; }
+.playlist-editor-controls~.actions button:last-child { color:#ffb8ba; background:#412936; }
+.ordered-track .icon { color:var(--accent); }
+.ordered-track .icon:last-child { color:var(--muted); }
+.ordered-track .ordered-title { font-size:15px; font-weight:550; }
+.ordered-title small { color:#bdc2d3; font-size:12px; }
+@media(max-width:379px) {
+  .mix-settings { grid-template-columns:minmax(0,1fr); }
+}
+
 #toast,.dialog-notice { background:#f0edff; color:#171528; }
 @media (max-width:720px) {
   dialog:not(:has(.now-playing)) .dialog-head { margin:-20px -20px 16px; padding:10px 14px 10px 20px; }
