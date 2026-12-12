@@ -187,7 +187,7 @@ class AndroidPlayerTest {
     @Test fun staticLaunchMarkIsCentredInBothOrientations() {
         val density = context.resources.displayMetrics.density
         val bg = context.getColor(R.color.icon_background)
-        val lime = context.getColor(R.color.muso_lime)
+        val sun = context.getColor(R.color.muso_sun)
         val graphic = context.getDrawable(R.drawable.launch_screen)!!
         for ((w, h) in listOf(360 to 740, 740 to 360)) {
             val width = (w * density).toInt()
@@ -198,23 +198,49 @@ class AndroidPlayerTest {
                 graphic.draw(android.graphics.Canvas(frame))
                 val cx = width / 2
                 val cy = height / 2
-                fun firstEdge(limit: Int, colour: (Int) -> Int) = (0 until limit).first { colour(it) == lime }
-                val left = firstEdge(width) { frame.getPixel(it, cy) }
-                val right = firstEdge(width) { frame.getPixel(width - 1 - it, cy) }
-                val top = firstEdge(height) { frame.getPixel(cx, it) }
-                val bottom = firstEdge(height) { frame.getPixel(cx, height - 1 - it) }
-                assertTrue(kotlin.math.abs(left - right) <= 2)
-                assertTrue(kotlin.math.abs(top - bottom) <= 2)
-                assertTrue(kotlin.math.abs(width - left - right - 108 * density) <= 4)
-                assertTrue(kotlin.math.abs(height - top - bottom - 104 * density) <= 4)
-                for (i in -5..5) {
-                    val expected = if (i % 2 == 0) lime else bg
-                    assertEquals(expected, frame.getPixel(cx + (i * 12 * density).toInt(), cy))
+                // Scan the painted extent. The opening within the M remains clear.
+                val pixels = IntArray(width * height)
+                frame.getPixels(pixels, 0, width, 0, 0, width, height)
+                var left = width
+                var top = height
+                var right = -1
+                var bottom = -1
+                for (index in pixels.indices) {
+                    if (pixels[index] == bg) continue
+                    val x = index % width
+                    val y = index / width
+                    left = minOf(left, x)
+                    right = maxOf(right, x)
+                    top = minOf(top, y)
+                    bottom = maxOf(bottom, y)
                 }
+                assertEquals(cx.toDouble(), (left + right) / 2.0, 2.0)
+                assertEquals(cy.toDouble(), (top + bottom) / 2.0, 2.0 * density)
+                assertTrue(kotlin.math.abs(right - left - 121 * density) <= 4)
+                assertTrue(kotlin.math.abs(bottom - top - 95 * density) <= 4)
+                assertEquals(sun, frame.getPixel(cx, cy - (36 * density).toInt()))
+                assertEquals(bg, frame.getPixel(cx, cy))
+                assertNotEquals(bg, frame.getPixel(cx, cy + (18 * density).toInt()))
+                assertNotEquals(bg, frame.getPixel(cx, cy + (40 * density).toInt()))
                 assertEquals(bg, frame.getPixel(0, 0))
                 assertEquals(bg, frame.getPixel(width - 1, height - 1))
             } finally { frame.recycle() }
         }
+    }
+
+    @Test fun launcherArtFitsAdaptiveMask() {
+        val icon = context.getDrawable(R.mipmap.ic_launcher) as android.graphics.drawable.AdaptiveIconDrawable
+        val frame = android.graphics.Bitmap.createBitmap(432, 432, android.graphics.Bitmap.Config.ARGB_8888)
+        try {
+            val foreground = icon.foreground
+            foreground.setBounds(0, 0, 432, 432)
+            foreground.draw(android.graphics.Canvas(frame))
+            assertEquals(context.getColor(R.color.muso_sun), frame.getPixel(216, 144))
+            assertNotEquals(0, frame.getPixel(216, 252))
+            for (y in 0 until 432) for (x in 0 until 432) {
+                if ((x-216)*(x-216) + (y-216)*(y-216) > 133*133) assertEquals(0, frame.getPixel(x, y))
+            }
+        } finally { frame.recycle() }
     }
 
     @Test fun generatedArtIsBoundedAndStable() {
@@ -277,9 +303,8 @@ class AndroidPlayerTest {
         try {
             waitFor {
                 try {
-                    onWebView().withElement(findElement(Locator.ID, "status")).check(webMatches(getText(), containsString("On this device")))
-                    true
-                } catch (_: Throwable) { false }
+                    webResult(scenario, "document.getElementById('status')?.textContent?.includes('On this device')") == "true"
+                } catch (_: NullPointerException) { false } // WebView attaches after the launch layout.
             }
             waitFor({ "Launch screen still covers the ready library" }) {
                 var visible = false
@@ -287,6 +312,10 @@ class AndroidPlayerTest {
                 !visible
             }
             screenshot("library", scenario)
+            onWebView().withElement(findElement(Locator.CSS_SELECTOR, "#hero-actions button")).perform(webClick())
+            waitFor { webResult(scenario, "document.querySelectorAll('.mix-choice').length") == "5" }
+            screenshot("mixes", scenario)
+            onWebView().withElement(findElement(Locator.ID, "close")).perform(webClick())
             onWebView().withElement(findElement(Locator.CSS_SELECTOR, "[data-view='discover']")).perform(webClick())
             onWebView().withElement(findElement(Locator.XPATH, "//button[text()='Discovery settings']")).perform(webClick())
             waitFor { webResult(scenario, "!!document.querySelector('.discovery-settings')") == "true" }

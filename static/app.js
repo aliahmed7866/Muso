@@ -66,6 +66,9 @@ const iconPaths = {
   spark: 'M12 2l3 7 7 3-7 3-3 7-3-7-7-3 7-3z',
   clock: 'M12 8v5l3 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
   check: 'M4 12l5 5L20 6',
+  arrow: 'M9 5l7 7-7 7',
+  sort: 'M3 5h18M3 12h12M3 19h6',
+  settings: 'M10 3h4l.6 2.2 1.8 1 2.3-.6 2 3.6-1.6 1.7v2.2l1.6 1.7-2 3.6-2.3-.6-1.8 1L14 21h-4l-.6-2.2-1.8-1-2.3.6-2-3.6 1.6-1.7v-2.2L3.3 9.2l2-3.6 2.3.6 1.8-1ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
   more: 'M5 12h.01M12 12h.01M19 12h.01'
 };
 function icon(name) {
@@ -133,6 +136,7 @@ async function api(path, method = 'GET', data) {
         continue;
       }
       disconnectedSince ||= Date.now();
+      $('status').classList.remove('idle');
       $('status').textContent = Date.now() - disconnectedSince < 60000
         ? 'Reconnecting to Muso…' : 'Open Termux to reconnect · your queue is saved';
       throw new Error(error.name === 'AbortError'
@@ -303,17 +307,20 @@ async function refresh({prune = true} = {}) {
 function initializeLibrary() {
   if (libraryReady) return Promise.resolve();
   if (!initializing) {
+    $('status').classList.remove('idle');
     $('status').textContent = 'Connecting to Muso…';
     initializing = refresh().then(async () => {
       if (native) await native.command('state');
       else { restorePlayback(); restoreSleep(); resumeAfterReload(); }
       $('status').textContent = '● On this device';
+      $('status').classList.add('idle');
       const top = restoreBrowsing();
       render();
       window.scrollTo({top, behavior: 'instant'});
       libraryReady = true;
       saveBrowsing();
     }).catch(error => {
+      $('status').classList.remove('idle');
       $('status').textContent = 'Waiting for Muso · reconnecting automatically';
       throw error;
     }).finally(() => { initializing = null; });
@@ -340,6 +347,34 @@ const mixes = [
   ['rediscover', 'Rediscover', 'Songs you last played over two weeks ago'],
   ['recent', 'Fresh arrivals', 'Added in the last two weeks']
 ];
+
+function chooseLibraryMix() {
+  const list = node('div', undefined, 'mix-picker');
+  const choices = [['', 'All songs', 'Your entire library'], ...mixes];
+  for (const [key, title, description] of choices) {
+    const count = mixTracks(key).length;
+    const card = button('', () => {
+      activeMix = key;
+      browseBy = 'songs';
+      browseGroup = filter = '';
+      sortOrder = 'default';
+      selecting = false;
+      selected.clear();
+      dialog.close();
+      render();
+      $('hero-actions').querySelector('button')?.focus({preventScroll:true});
+    }, 'mix-choice', title);
+    card.setAttribute('aria-pressed', activeMix === key);
+    card.setAttribute('aria-description', description + ' · ' + count + (count === 1 ? ' song' : ' songs'));
+    const symbol = node('span', undefined, 'mix-symbol');
+    symbol.append(icon({favourites:'heart', unheard:'play', rediscover:'clock', recent:'spark'}[key] || 'library'));
+    const copy = node('span');
+    copy.append(node('strong', title), node('small', description));
+    card.append(symbol, copy, node('span', count.toLocaleString(), 'mix-count'));
+    list.append(card);
+  }
+  modal('Your mixes', list);
+}
 
 function mixTracks(key) {
   const fortnight = Date.now() / 1000 - 14 * 86400;
@@ -492,14 +527,11 @@ function render() {
   // focus and caret, as well as the active filter and selection.
   const active = document.activeElement;
   const label = active?.getAttribute('aria-label');
-  const inBody = $('body').contains(active) || $('search-dock').contains(active);
-  const shelfOffset = document.querySelector('.mix-shelf')?.scrollLeft || 0;
+  const inBody = $('hero-actions').contains(active) || $('body').contains(active) || $('search-dock').contains(active);
   const selection = inBody && active.tagName === 'INPUT' && ['search', 'text'].includes(active.type)
     ? [active.selectionStart, active.selectionEnd] : null;
   renderView();
   if (!searchDock.hidden) searchDock.append(button('Done', finishSearch, 'search-done', 'Finish search'));
-  const shelf = document.querySelector('.mix-shelf');
-  if (shelf) shelf.scrollLeft = shelfOffset;
   if (inBody && label) {
     const replacement = [...document.querySelector('main').querySelectorAll('[aria-label]')].find(item => item.getAttribute('aria-label') === label);
     replacement?.focus({preventScroll: true});
@@ -595,9 +627,13 @@ function smartCollection(entry) {
 
 function renderPlaylists() {
   const allLists = [...smartLists, ...playlists];
-  $('summary').textContent = `${allLists.length} ${allLists.length === 1 ? 'playlist' : 'playlists'} · ${smartLists.length} smart`;
+  $('summary').textContent = `${allLists.length} ${allLists.length === 1 ? 'playlist' : 'playlists'}` + (smartLists.length ? ' · ' + smartLists.length + ' smart' : '');
   const actions = node('div', undefined, 'actions playlist-tools');
-  actions.append(button('New playlist', newPlaylist, 'primary'), button('Smart playlist', () => smartEditor()), button('Liked songs', () => navigate('liked')));
+  const create = button('New playlist', newPlaylist, 'primary');
+  create.prepend(icon('plus'));
+  const smart = button('Smart', () => smartEditor(), 'smart-new', 'Smart playlist');
+  smart.prepend(icon('spark'));
+  actions.append(create, smart, iconButton('heart', () => navigate('liked'), 'Liked songs', 'liked-link'));
   const input = node('input');
   input.type = 'search'; input.value = filter; input.placeholder = 'Search your playlists';
   input.setAttribute('aria-label', 'Filter playlists'); input.setAttribute('enterkeyhint', 'search');
@@ -611,7 +647,9 @@ function renderPlaylists() {
   }
   sort.value = playlistSort;
   sort.onchange = () => { playlistSort = sort.value; renderCards(); };
-  actions.append(sort);
+  const order = node('span', undefined, 'sort-picker');
+  order.append(icon('sort'), sort);
+  actions.append(order);
   const grid = node('div', undefined, 'playlist-grid');
   const count = node('p', '', 'muted results-count'); count.setAttribute('role', 'status');
   const pages = node('div', undefined, 'library-pages');
@@ -629,6 +667,7 @@ function renderPlaylists() {
     };
     if (playlistSort === 'name') matching.sort((a, b) => trackOrder.compare(a.name, b.name));
     if (playlistSort === 'size') matching.sort((a, b) => resolve(b).tracks.length - resolve(a).tracks.length || trackOrder.compare(a.name, b.name));
+    count.hidden = !filter.trim();
     count.textContent = `${matching.length} ${matching.length === 1 ? 'playlist' : 'playlists'}`;
     grid.replaceChildren(); pages.replaceChildren();
     for (const playlist of matching.slice(0, playlistPage.limit)) {
@@ -938,7 +977,11 @@ function renderView() {
   $('search-dock').replaceChildren();
   $('search-dock').hidden = true;
   document.body.dataset.view = playlist ? 'playlist' : view;
+  document.body.classList.toggle('selecting', selecting);
   const hero = document.querySelector('.hero');
+  const heroActions = $('hero-actions');
+  heroActions.replaceChildren();
+  heroActions.hidden = true;
   if (playlist) {
     const artwork = artKey(playlist.id) & 7;
     hero.style.setProperty('--panorama', 'var(--horizon-' + artwork + ')');
@@ -1015,14 +1058,16 @@ function renderView() {
         + (config.studio_only !== false ? ' · Studio only' : '');
       const unheardCount = tracks.filter(track => track.discovered_on && !track.plays).length;
       unheard.hidden = !unheardCount;
-      unheard.textContent = `Play unheard finds · ${unheardCount}`;
+      unheard.textContent = 'Play ' + unheardCount + ' new';
+      unheard.prepend(icon('play'));
       unheard.setAttribute('aria-label', 'Play unheard finds');
       seedSummary.hidden = !daily.seed;
       seedSummary.textContent = daily.seed ? `${fromSong ? 'Starting with' : 'Last song-based batch'}: ${daily.seed.title} · ${daily.seed.artist}` : '';
       status.textContent = daily.enabled
-        ? `${daily.added} saved today. ${daily.added >= daily.limit ? 'Automatic discovery is complete for today.' : `Automatic discovery runs until ${daily.limit} are saved.`}`
-        : 'Automatic additions are paused.';
-      toggle.textContent = daily.enabled ? 'Pause daily discovery' : 'Enable daily discovery';
+        ? `${daily.added} of ${daily.limit} saved today` : 'Automatic downloads off';
+      toggle.setAttribute('aria-label', daily.enabled ? 'Pause daily discovery' : 'Enable daily discovery');
+      toggle.setAttribute('aria-pressed', daily.enabled);
+      toggle.title = toggle.getAttribute('aria-label');
       run.disabled = ['queued', 'running'].includes(request?.status);
       stop.hidden = !run.disabled;
       if (run.disabled) {
@@ -1039,15 +1084,21 @@ function renderView() {
       run.setAttribute('aria-description', 'Downloads a batch with the current settings');
       actions.append(run, stop, review);
       const finds = node('div', undefined, 'actions finds-actions');
-      finds.append(unheard, button('View Daily Finds', () => navigate('finds')));
-      const configure = node('div', undefined, 'actions');
-      configure.append(button('Discovery settings', discoverySettings), button('Exclusions', discoveryExclusions), button('How it works', discoveryHelp, 'quiet'));
-      const explanation = node('small', 'Discover Now saves songs automatically. Review suggestions to choose them yourself.');
+      const openFinds = button('Daily Finds', () => navigate('finds'), 'finds-link', 'View Daily Finds');
+      openFinds.append(icon('arrow'));
+      finds.append(openFinds, unheard);
+      const configure = node('div', undefined, 'actions discovery-links');
+      configure.append(button('Exclusions', discoveryExclusions, 'quiet'), button('How it works', discoveryHelp, 'quiet'));
+      const explanation = node('small', 'Discover Now saves songs automatically. Review suggestions to pick your own.');
       const automatic = node('div', undefined, 'auto-row');
-      automatic.append(status, toggle);
-      const online = node('strong', 'Online discovery', 'discovery-title');
-      online.prepend(icon('compass'));
-      controls.append(online, direction, seedSummary, actions, explanation, runStatus, finds, configure, automatic);
+      const autoCaption = node('div');
+      autoCaption.append(node('strong','Daily discovery'),status);
+      automatic.append(autoCaption, toggle);
+      const online = node('div', undefined, 'discovery-title');
+      const settings = button('Discovery settings', discoverySettings, 'icon-only settings-link', 'Discovery settings');
+      settings.prepend(icon('settings'));
+      online.append(node('strong', 'Online discovery'), settings);
+      controls.append(online, direction, seedSummary, actions, explanation, runStatus, finds, automatic, configure);
       updateDaily();
       updateDailyControls = updateDaily;
       $('body').append(controls);
@@ -1086,34 +1137,19 @@ function renderView() {
   }
   let groupFilter = null;
   if (view === 'library' && tracks.length) {
-    const shelfTitle = node('div', undefined, 'section-heading mix-heading');
-    shelfTitle.append(node('h2', 'Find your mood'), node('small', 'Made from your library'));
-    $('body').append(shelfTitle);
-    const shelf = node('div', undefined, 'mix-shelf');
-    for (const [key, title, description] of mixes) {
-      const count = mixTracks(key).length;
-      const card = button('', () => {
-        activeMix = activeMix === key ? '' : key;
-        browseBy = 'songs';
-        browseGroup = filter = '';
-        sortOrder = 'default';
-        selecting = false;
-        selected.clear();
-        render();
-      }, 'mix-card' + (activeMix === key ? ' active' : ''), title);
-      card.setAttribute('aria-pressed', activeMix === key);
-      card.setAttribute('aria-description', description);
-      const symbol = node('span', undefined, 'mix-symbol');
-      symbol.append(icon({favourites:'heart', unheard:'play', rediscover:'clock', recent:'spark'}[key]));
-      card.append(symbol, node('strong', title), node('small', description), node('span', count + (count === 1 ? ' song' : ' songs'), 'mix-count'));
-      shelf.append(card);
-    }
-    $('body').append(shelf);
-    if (activeMix) {
-      const name = mixes.find(mix => mix[0] === activeMix)[1];
-      $('heading').textContent = name;
-      toolbar.append(button('All songs', () => { activeMix = ''; render(); }, 'quiet'));
-    }
+    const currentMix = mixes.find(mix => mix[0] === activeMix);
+    if (currentMix) $('heading').textContent = currentMix[1];
+    heroActions.hidden = false;
+    const picker = button(currentMix ? 'Switch mix' : 'Your mixes', chooseLibraryMix, 'hero-action');
+    picker.setAttribute('aria-haspopup', 'dialog');
+    picker.prepend(icon('spark'));
+    picker.append(icon('arrow'));
+    heroActions.append(picker);
+    if (currentMix) heroActions.append(iconButton('close', () => {
+      activeMix = browseGroup = '';
+      sortOrder = 'default';
+      render();
+    }, 'Clear mix', 'hero-clear'));
     const browse = node('div', undefined, 'actions browse-modes');
     for (const [key, label] of [['songs', 'Songs'], ['artist', 'Artists'], ['album', 'Albums'], ['genre', 'Genres']]) {
       const choice = button(label, () => {
@@ -1169,10 +1205,10 @@ function renderView() {
   const sort = node('select');
   sort.setAttribute('aria-label', 'Sort songs');
   for (const [value, label] of [
-    ['default', playlist ? 'Playlist order' : activeMix === 'favourites' ? 'Favourite order'
-      : activeMix === 'rediscover' ? 'Longest unheard' : 'Newest'],
-    ['recent', 'Recently played'], ['plays', 'Most played'],
-    ['title', 'Song title'], ['artist', 'Artist']
+    ['default', playlist ? 'Original' : activeMix === 'favourites' ? 'Top liked'
+      : activeMix === 'rediscover' ? 'Oldest' : 'Newest'],
+    ['recent', 'Recent'], ['plays', 'Most plays'],
+    ['title', 'Title'], ['artist', 'Artist']
   ]) {
     const option = node('option', label);
     option.value = value;
@@ -1201,18 +1237,17 @@ function renderView() {
     if (filter.trim() && shown.length === 1) return playSearch(shown, 0, collection);
     playMix(shuffled);
   });
-  const selectSongs = button(selecting ? 'Done selecting' : 'Select songs', () => {
-    selecting = !selecting;
+  const selectSongs = button('Select songs', () => {
+    selecting = true;
     selected.clear();
     render();
   });
-  for (const [control, symbol, label] of [[shuffleAll, 'shuffle', 'Shuffle play'], [selectSongs, 'check', selecting ? 'Done selecting' : 'Select songs']]) {
+  for (const [control, symbol, label] of [[shuffleAll, 'shuffle', 'Shuffle play'], [selectSongs, 'check', 'Select songs']]) {
     control.setAttribute('aria-label', label);
     control.title = label;
     control.classList.add('compact-action');
     control.replaceChildren(icon(symbol), node('span', label, 'action-label'));
   }
-  selectSongs.setAttribute('aria-pressed', selecting);
   const selectionBar = node('div', undefined, 'selection-bar');
   const resultsCount = node('p', '', 'muted results-count');
   resultsCount.setAttribute('role', 'status');
@@ -1265,25 +1300,29 @@ function renderView() {
     selectionBar.hidden = !selecting;
     if (!selecting) return;
     const ids = [...selected];
-    selectionBar.append(node('strong', ids.length + ' selected'), button('Select matching', () => {
+    const options = node('div', undefined, 'selection-options');
+    const counter = node('strong', ids.length + ' selected');
+    counter.setAttribute('role','status');
+    const done = button('Done', () => { selecting = false; selected.clear(); render(); }, 'primary', 'Done selecting');
+    options.append(counter, button('All', () => {
       shown.forEach(t => selected.add(t.id));
       renderList();
-    }), button('Clear selection', () => { selected.clear(); renderList(); }));
+    }, 'quiet', 'Select matching'), button('Clear', () => { selected.clear(); renderList(); }, 'quiet', 'Clear selection'), done);
     const actions = [
       button('Play next', () => addToQueue(ids, true)),
-      button('Queue selected', () => addToQueue(ids)),
-      button('Add to playlist', () => choosePlaylist(ids))
+      button('Queue', () => addToQueue(ids), '', 'Queue selected'),
+      button('Playlist', () => choosePlaylist(ids), '', 'Add to playlist')
     ];
-    if (playlist && !smartList) actions.push(button('Remove from playlist', async () => {
+    if (playlist && !smartList) actions.push(button('Remove', async () => {
       await api('playlists/' + playlist.id, 'PATCH', {
         tracks: playlist.tracks.filter(id => !selected.has(id)), expected_tracks: playlist.tracks
       });
       selected.clear();
       await refresh();
       toast('Songs removed from this playlist');
-    }));
+    }, 'danger', 'Remove from playlist'));
     for (const action of actions) action.disabled = !ids.length;
-    selectionBar.append(...actions);
+    selectionBar.append(options, ...actions);
   }
   function renderList() {
     clearSearch.hidden = !filter;
@@ -1344,13 +1383,16 @@ function renderView() {
   sort.onchange = () => { sortOrder = sort.value; renderList(); };
   toolbar.append(sort);
   const collectionActions = node('div', undefined, 'actions collection-actions');
-  collectionActions.append(playAll, shuffleAll, selectSongs);
+  if (!selecting) collectionActions.append(playAll, shuffleAll, selectSongs);
   if (playlist) {
-    if (smartList) collectionActions.append(button('Edit rules', () => smartEditor(smartList)));
-    else collectionActions.append(button('Edit playlist', () => managePlaylist(playlist), undefined, 'Edit ' + playlist.name));
-    collectionActions.append(button('Queue playlist', () => {
-      addToQueue(playlist.tracks);
-    }));
+    heroActions.hidden = false;
+    const edit = smartList ? button('Rules', () => smartEditor(smartList), 'hero-action', 'Edit rules')
+      : button('Edit', () => managePlaylist(playlist), 'hero-action', 'Edit ' + playlist.name);
+    edit.prepend(icon('pencil'));
+    const enqueue = button('Queue', () => addToQueue(playlist.tracks), 'hero-action', 'Queue playlist');
+    enqueue.prepend(icon('queueEnd'));
+    enqueue.disabled = !playlist.tracks.length;
+    heroActions.append(edit, enqueue);
   }
   const tools = node('div', undefined, 'collection-tools');
   tools.append(collectionActions, toolbar);
@@ -1583,9 +1625,15 @@ function trackMenu(track) {
     };
     if (modal('Edit song', edit)) dismissGuard = () => !commit.disabled && (!dirty() || confirm('Discard unsaved song details?'));
   }));
-  options.append(node('small', 'Discovery preferences', 'group-label'));
+  const management = node('details', undefined, 'song-management');
+  const more = node('summary','Manage song');
+  more.prepend(icon('settings'));
+  more.append(icon('arrow'));
+  const edit = options.lastElementChild;
+  management.append(more, edit);
+  options.append(management);
   if (track.discovered_on) {
-    options.append(node('p', track.discovery_reason || 'Found by an earlier discovery batch using your library.', 'discovery-reason'));
+    management.append(node('p', track.discovery_reason || 'Found by an earlier discovery batch using your library.', 'discovery-reason'));
   }
   {
     const reject = async kind => {
@@ -1593,16 +1641,16 @@ function trackMenu(track) {
       dialog.close();
       toast(kind === 'artist' ? 'Artist excluded from future discovery' : 'Song excluded from future discovery');
     };
-    options.append(button('Skip this song in discovery', () => reject('song')));
-    options.append(button('Skip this artist in discovery', () => reject('artist')));
+    management.append(button('Skip this song in discovery', () => reject('song')));
+    management.append(button('Skip this artist in discovery', () => reject('artist')));
   }
-  options.append(button('Delete from library', async () => {
+  management.append(button('Delete from library', async () => {
     if (!confirm('Delete this saved audio from Muso?')) return;
     await api('tracks/' + track.id, 'DELETE');
     dialog.close();
     await refresh();
   }));
-  options.lastChild.className = 'quiet danger';
+  management.lastChild.className = 'quiet danger';
   const marks = new Map([
     ['Play next','next'], ['Add to end of queue','queueEnd'], ['Loop this song','repeat'],
     ['Add to playlist…','playlist'], ['Go to artist','singer'], ['Go to album','disc'],
@@ -1615,7 +1663,11 @@ function trackMenu(track) {
     const symbol = marks.get(label) || (label.startsWith('Discover from') ? 'compass' : 'blocked');
     control.prepend(icon(symbol));
   }
-  modal(playerTitle(track) || track.title, options);
+  if (modal(playerTitle(track) || track.title, options)) {
+    management.ontoggle = () => {
+      if (management.open) management.scrollIntoView?.({block:'nearest'});
+    };
+  }
 }
 
 function choosePlaylist(trackOrIds) {
@@ -2309,6 +2361,7 @@ async function poll() {
     $('imports-badge').hidden = !(pending || attention);
     $('imports-badge').textContent = pending || attention ? String(jobs.filter(job => ['queued','working','needs_match','failed'].includes(job.status)).length) : '';
     $('imports-badge').setAttribute('aria-label', attention ? `${attention} imports need attention` : `${pending} pending imports`);
+    $('status').classList.toggle('idle', phoneImport?.phase !== 'importing' && !pending);
     $('status').textContent = phoneImport?.phase === 'importing'
       ? `Adding music · ${phoneImport.completed || 0}/${phoneImport.total || 0}`
       : pending ? pending + ' pending · Imports' : '● On this device';

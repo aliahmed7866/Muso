@@ -114,7 +114,7 @@ async function until(predicate) {
     assert.equal(heading(), 'Sample playlist');
     back(); assert.equal(heading(), 'Your playlists.');
     back(); assert.equal(heading(), 'Your rotation.');
-    await click('Your favourites'); await click('Artists');
+    await click('Your mixes'); await click('Your favourites'); await click('Artists');
     const artists = d.querySelector('[aria-label="Choose artist"]');
     artists.selectedIndex = 1; artists.dispatchEvent(new w.Event('change'));
     back(); assert.equal(d.querySelector('[aria-label="Choose artist"]').value, '');
@@ -290,7 +290,7 @@ async function until(predicate) {
     await until(()=>[...d.querySelectorAll('button')].find(b=>b.textContent==='Stop batch')?.hidden===false);
     await click('Stop batch');
     assert.equal((await (await fetch(url+'/api/discovery')).json()).manual.status,'cancelled');
-    await click('Library'); await click('Options for Amber'); await click('Skip this artist in discovery');
+    await click('Library'); await click('Options for Amber'); d.querySelector('.song-management summary').click(); await click('Skip this artist in discovery');
     await click('Discover'); await click('Exclusions');
     await until(()=>d.querySelector('.discovery-exclusion'));
     assert.equal(d.querySelector('.discovery-exclusion strong').textContent,'Artist 0');

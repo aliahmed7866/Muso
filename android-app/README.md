@@ -1,6 +1,12 @@
-# Muso Android 11.4.0
+# Muso Android 11.5.0
 
 This APK bundles the existing Muso interface and Flask library logic in the app with Chaquopy. Requests run in process: **no Termux, localhost server, port, shell or separate installation is required**. Native Media3 ExoPlayer and a MediaSessionService own audio playback, the queue, media notification, Bluetooth transport, audio focus, headphones disconnect handling, sleep timers and listening counts. Closing/recreating the screen does not own or stop music.
+
+## What's new in 11.5.0
+
+The launcher and static startup screen share a new sunset M. The Android adaptive foreground fits within a 66 dp circle, including the reflection. The header uses matching vector artwork and only displays status messages when there is something to report.
+
+Open **Your mixes** on the Library banner to choose a mix. Select **All songs** or use the close control to clear it. Use **Manage song** at the bottom of the song menu for editing, discovery exclusions or deletion. The gear beside Online discovery opens settings. **Daily discovery** controls automatic downloads and stays off unless enabled.
 
 ## What's new in 11.4.0
 
