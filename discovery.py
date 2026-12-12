@@ -10,6 +10,7 @@ import unicodedata
 from datetime import date
 
 import importer
+import presets
 import recordings
 
 
@@ -79,7 +80,7 @@ TOP_GENRES = ('Bedroom Pop', 'Art Pop', 'Desi Pop', 'Soft Rock')
 DEFAULT_SETTINGS = {
     'mode': 'balanced', 'seeds': 'library', 'focus': ', '.join(TOP_GENRES), 'batch_size': 5, 'daily_limit': 5,
     'studio_only': True, 'allow_live': False, 'allow_remixes': False, 'allow_covers': False, 'long_tracks': False,
-    'exclude_anime': True, 'profile_mode': 'blend', 'profile_focus': 'auto', 'profile_guide': True,
+    'picks': [], 'exclude_anime': True, 'profile_mode': 'blend', 'profile_focus': 'auto', 'profile_guide': True,
 }
 
 
@@ -112,6 +113,12 @@ def validate_settings(update, current=None):
         elif name in ('studio_only', 'allow_live', 'allow_remixes', 'allow_covers', 'long_tracks', 'exclude_anime', 'profile_guide'):
             if type(value) is not bool:
                 raise ValueError('Version choices must be true or false.')
+        elif name == 'picks':
+            if (not isinstance(value, list) or len(value) > 3
+                    or any(not isinstance(a, str) or a not in presets.SONGS for a in value)
+                    or len(value) != len(set(value))):
+                raise ValueError('Choose up to three different artists from the list.')
+            value = list(value)
         elif name == 'profile_mode':
             if value not in ('off', 'blend', 'strong'):
                 raise ValueError('Choose a valid profile setting.')
@@ -154,6 +161,20 @@ def settings(db):
         return validate_settings(saved)
     except (ValueError, TypeError):
         return dict(DEFAULT_SETTINGS)
+
+
+def apply_picks(tracks, config):
+    """Use the same explicit preferences in local mixes, without editing saved tags."""
+    artists = {key(a) for a in config.get('picks', [])}
+    styles = set() if config.get('profile_guide') else {key(s) for s in style_focuses(config)}
+    if not (artists or styles):
+        return
+    for track in tracks:
+        bonus = 2.5 if artists and key(artist_name(track['artist'])) in artists else 0
+        if styles and key(track.get('genre') or '') in styles:
+            bonus += 1.25
+        if bonus:
+            track['affinity'] = min(7, track.get('affinity', 0) + bonus)
 
 
 def allowed_version(title, duration, config):
@@ -219,6 +240,14 @@ def discovery_queries(seeds, blocked_artists, rng, config=None, *, from_song=Fal
     label = 'Your sound' if use_styles else 'Your style guidance'
     queries = [(f"{focus} music official audio", '', True, f"{label}: {focus}.")
                for focus in focuses] if config['mode'] != 'familiar' else []
+    # Six genres and three explicit references fit inside the existing nine
+    # searches. A song-specific request always stays about that song.
+    if not from_song and config['mode'] != 'familiar':
+        for name in config.get('picks', []):
+            song = presets.SONGS[name]
+            if key(name) not in blocked_artists:
+                queries.append((f"{name} {song} similar songs official audio", name, True,
+                                f"Based on your pick {song} by {name}."))
     for index, (artist, seed) in enumerate(choices):
         focus = focuses[index % len(focuses)] if focuses else seed['genre']
         if use_styles:
@@ -269,9 +298,9 @@ def run(store, day, manual=False, context=None, *, review=False):
         config = context['settings']
         starter = context.get('starter') if manual else None
         if starter:
-            # Keep the first mix separate from regular discovery settings.
-            # Reuse the same short set of style searches as each song arrives.
-            config = dict(DEFAULT_SETTINGS, focus=', '.join(starter['styles']), profile_mode='off')
+            # Always use studio-only defaults for a first download.
+            config = dict(DEFAULT_SETTINGS, focus=', '.join(starter['styles']),
+                          picks=starter['picks'], profile_mode='off', profile_guide=False)
             seeds = []
         else:
             seeds = seeds_for(db, config)
@@ -323,16 +352,20 @@ def run(store, day, manual=False, context=None, *, review=False):
         attempted = store.starter_attempts[1]
         seen.update(attempted)
     queries = discovery_queries(seeds, blocked_artists, rng, config, from_song=bool(seed_id), sound=sound)
+    selected_names = {key(a) for a in config.get('picks', [])} if not seed_id else set()
     if review:
         if not queries:
             raise importer.ImportFailure('Add style guidance or choose different starting songs in Discovery settings.')
         # Sample both personal and style queries with a smaller mobile-data budget.
-        personal = [item for item in queries if item[1]]
+        picks = [item for item in queries if item[2] and key(item[1]) in selected_names]
+        personal = [item for item in queries if item[1] and item not in picks]
         styles = [item for item in queries if not item[1]]
+        rng.shuffle(picks)
         rng.shuffle(personal)
         if not sound or not config.get('profile_guide'):
             rng.shuffle(styles)
-        queries = (personal[:2] + styles + personal[2:])[:4]
+        reserve = max(0, 2 - len(picks))
+        queries = (picks[:2] + personal[:reserve] + styles + picks[2:] + personal[reserve:])[:4]
 
     for query, artist, explore, reason in queries:
         with store.db() as db:
@@ -364,6 +397,10 @@ def run(store, day, manual=False, context=None, *, review=False):
             seen.add(entry['url'])
             # Artist variety is stronger than the small new-artist bonus in Balanced.
             score = 4 * (artist_key not in recent_artists) + 2 * (artist_key not in known_artists)
+            if artist_key in selected_names:
+                score += 2.4
+            elif key(artist) in selected_names:
+                score += 0.35
             score += entry['artist'].casefold().endswith(' - topic')
             score += 0.6 / (rank + 1)  # A modest preference for higher source ranks.
             reason_for_song = reason

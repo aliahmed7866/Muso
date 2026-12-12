@@ -287,23 +287,33 @@ class AndroidPlayerTest {
         assertEquals("2026.11.23", com.chaquo.python.Python.getInstance()
             .getModule("yt_dlp.version").get("__version__").toString())
         assertEquals("42", ChallengeRuntime.evaluate("console.log(6 * 7)"))
-        if (context.packageName.startsWith("app.muso.player.starter")) {
-            val intro = ActivityScenario.launch(MainActivity::class.java)
-            try {
-                waitFor {
-                    try {
-                        webResult(intro, "document.querySelectorAll('.starter-choices button').length") == "6"
-                    } catch (_: NullPointerException) { false }
-                }
-                waitFor {
-                    webResult(intro, "libraryReady && daily.manual.status === 'idle' && !daily.enabled && !daily.sound.length && !tracks.length") == "true"
-                }
-                assertEquals("3", webResult(intro, "document.querySelectorAll('.starter-choices [aria-pressed=true]').length"))
-                onWebView().withElement(findElement(Locator.CSS_SELECTOR, ".starter-card .quiet")).perform(webClick())
-                waitFor { webResult(intro, "!daily.starter && !document.querySelector('.starter-card')") == "true" }
-                assertEquals("true", webResult(intro, "daily.manual.status === 'idle' && !daily.enabled"))
-            } finally { intro.close() }
-        }
+        // Both editions start from an empty install in CI. Exercise the real WebView.
+        val intro = ActivityScenario.launch(MainActivity::class.java)
+        try {
+            waitFor {
+                try {
+                    webResult(intro, "document.querySelectorAll('#taste-picker[open] .genre-tile').length") == "18"
+                } catch (_: NullPointerException) { false }
+            }
+            assertEquals("true", webResult(intro, "libraryReady && daily.manual.status === 'idle' && !daily.enabled && !tracks.length"))
+            assertEquals("true", webResult(intro, "document.querySelector('.taste-next').disabled"))
+            onWebView().withElement(findElement(Locator.CSS_SELECTOR, ".genre-tile[aria-label='Indie']")).perform(webClick())
+            waitFor { webResult(intro, "document.querySelector('.taste-next').disabled") == "false" }
+            onWebView().withElement(findElement(Locator.CSS_SELECTOR, ".taste-next")).perform(webClick())
+            waitFor { webResult(intro, "document.querySelectorAll('.artist-choice').length") == "4" }
+            onWebView().withElement(findElement(Locator.CSS_SELECTOR, ".artist-choice[data-artist='Djo']")).perform(webClick())
+            waitFor { webResult(intro, "document.querySelectorAll('.picked-name').length") == "1" }
+            if (context.packageName.startsWith("app.muso.player.starter")) {
+                assertEquals("0", webResult(intro, "daily.sound.length"))
+                onWebView().withElement(findElement(Locator.CSS_SELECTOR, ".taste-exit")).perform(webClick())
+            } else {
+                onWebView().withElement(findElement(Locator.CSS_SELECTOR, ".taste-actions .quiet")).perform(webClick())
+            }
+            waitFor { webResult(intro, "!daily.starter && !document.querySelector('#taste-picker')") == "true" }
+            assertEquals("true", webResult(intro, "daily.manual.status === 'idle' && !daily.enabled"))
+            val expected = if (context.packageName.startsWith("app.muso.player.starter")) "0" else "1"
+            assertEquals(expected, webResult(intro, "daily.settings.picks.length"))
+        } finally { intro.close() }
         val first = wav("Android first", 2, 440.0)
         val second = wav("Android second", 30, 880.0)
         val id1 = JSONObject(backend.callAttr("import_file", first.absolutePath, first.name).toString()).getString("id")

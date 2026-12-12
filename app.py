@@ -23,6 +23,7 @@ import mutagen
 import importer
 import discovery
 import recordings
+import presets
 from backup import smart_rules
 
 SCHEMA = '''
@@ -101,7 +102,7 @@ def embedded_cover(path, modified_ns):
         return None
 
 
-STARTER_STYLES = ('Pop', 'Indie', 'R&B', 'Desi Pop', 'Hip Hop', 'Soft Rock')
+STARTER_STYLES = tuple(presets.GENRES)
 STARTER_SIZE = 5
 
 
@@ -382,7 +383,7 @@ class Store:
                     or db.execute('SELECT 1 FROM jobs LIMIT 1').fetchone()
                     or db.execute('SELECT 1 FROM playlists LIMIT 1').fetchone()):
                 return None
-            selected = STARTER_STYLES[:3]
+            selected = []
         elif row[0]:
             try:
                 saved = json.loads(row[0])
@@ -395,7 +396,8 @@ class Store:
                 return None
         else:
             return None
-        return dict(styles=selected, choices=STARTER_STYLES, target=STARTER_SIZE)
+        return dict(styles=selected, choices=STARTER_STYLES, target=STARTER_SIZE,
+                    picks=status['settings']['picks'])
 
     @staticmethod
     def can_discover(status, manual, context=None):
@@ -574,6 +576,7 @@ def create_app(data_dir=None):
             discovery_status = store.discovery_status(db)
             if store.sound:
                 store.sound.annotate(tracks, discovery_status['settings'])
+            discovery.apply_picks(tracks, discovery_status['settings'])
             smart = [dict(row) for row in db.execute('SELECT * FROM smart_playlists ORDER BY rowid')]
             for entry in smart:
                 entry['rules'] = json.loads(entry['rules'])
@@ -669,6 +672,10 @@ def create_app(data_dir=None):
             store.stop_discovery(db, 'Batch stopped. Songs already saved are kept.')
             return jsonify(store.discovery_status(db))
 
+    @app.get('/api/presets')
+    def music_presets():
+        return jsonify(presets.snapshot())
+
     @app.post('/api/starter')
     def starter_mix():
         if not store.starter_enabled:
@@ -687,14 +694,28 @@ def create_app(data_dir=None):
                     store.stop_discovery(db, 'Starter mix stopped. Your saved songs are still available.')
                 db.execute("INSERT OR REPLACE INTO preferences VALUES ('starter_mix','')")
                 return jsonify(store.discovery_status(db))
-            if action != 'download':
+            if action not in ('download', 'save'):
                 abort(400, 'Choose whether to download a starter mix.')
             if running:
                 return jsonify(status), 202
             styles = data.get('styles')
-            if (not isinstance(styles, list) or not 1 <= len(styles) <= len(STARTER_STYLES)
+            if (not isinstance(styles, list) or not 1 <= len(styles) <= 6
                     or any(style not in STARTER_STYLES for style in styles) or len(set(styles)) != len(styles)):
                 abort(400, 'Choose one or more of the listed styles.')
+            # Commit guidance and any first batch together. Never enable daily
+            # downloads, or lose unrelated preferences, when choosing a taste.
+            try:
+                config = discovery.validate_settings(dict(
+                    focus=', '.join(styles), profile_guide=False,
+                    picks=data.get('picks', status['settings']['picks'])), status['settings'])
+            except ValueError as exc:
+                abort(400, str(exc))
+            if config != status['settings']:
+                db.executemany("INSERT OR REPLACE INTO preferences VALUES (?,?)", [
+                    ('discovery_settings', json.dumps(config)), ('discovery_revision', uuid.uuid4().hex)])
+            if action == 'save':
+                db.execute("INSERT OR REPLACE INTO preferences VALUES ('starter_mix','')")
+                return jsonify(store.discovery_status(db))
             # Retry only the unsaved part, including after re-opening the app.
             if request_state['added'] >= STARTER_SIZE:
                 abort(409, 'Your starter mix is complete.')
@@ -731,7 +752,7 @@ def create_app(data_dir=None):
                     abort(409, 'This song has an Anime label. Change the Anime filter in Discovery settings to use it.')
             elif not discovery.seeds_for(db, status['settings']):
                 guided = store.sound and status['settings']['profile_mode'] != 'off' and status['settings']['profile_guide']
-                if (not guided and not discovery.style_focuses(status['settings'])) or status['settings']['mode'] == 'familiar':
+                if (not guided and not status['settings']['picks'] and not discovery.style_focuses(status['settings'])) or status['settings']['mode'] == 'familiar':
                     abort(409, 'No eligible starting songs. Change the starting point or add genre guidance in Discovery settings.')
             db.execute("INSERT OR REPLACE INTO preferences VALUES ('discovery_seed',?)", (seed_id or '',))
             db.execute("INSERT OR REPLACE INTO discovery_requests VALUES (1,'queued',0,'')")

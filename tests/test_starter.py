@@ -7,6 +7,8 @@ from unittest.mock import patch
 
 from app import create_app
 import importer
+import discovery
+import random
 
 
 class StarterTests(unittest.TestCase):
@@ -99,10 +101,74 @@ class StarterTests(unittest.TestCase):
         self.assertEqual(len(data['tracks']),5)
         self.assertEqual(self.status()['manual']['status'],'done')
         self.assertFalse(self.status()['enabled'])
-        self.assertEqual(self.status()['settings'],status['settings'])
+        self.assertEqual(self.status()['settings'],dict(status['settings'],focus='Soft Rock',profile_guide=False))
         self.assertEqual(self.send().status_code,409)
         self.assertEqual(self.send('dismiss').status_code,200)
         self.assertNotIn('starter',self.status())
+
+    def test_picker_save_only_and_reopen(self):
+        snapshot = self.client.get('/api/presets').json
+        self.assertEqual(snapshot['genres'], self.status()['starter']['choices'])
+        self.assertEqual(len(snapshot['genres']), 18)
+        self.assertEqual(self.status()['starter']['styles'], [])
+        for key in ('popular','trending'):
+            self.assertEqual(len(snapshot[key]),len(set(snapshot[key])))
+            self.assertTrue(all(artist in snapshot['songs'] for artist in snapshot[key]))
+        self.assertTrue(all(len(snapshot['artists'][name]) >= 3 for name in snapshot['genres']))
+        for bad in ('Radiohead', [{}], ['Not in list'], ['Djo','Djo'], snapshot['popular'][:4]):
+            response = self.client.post('/api/starter',headers=self.headers,json=dict(
+                action='save',token='',styles=['Rock'],picks=bad))
+            self.assertEqual(response.status_code,400)
+        self.assertEqual(self.send(styles=snapshot['genres'][:7]).status_code,400)
+        self.assertEqual(self.client.post('/api/starter',headers=self.headers,json=dict(
+            action='save',token='',styles=['Alternative','Indie'],picks=['Radiohead'])).status_code,200)
+        self.reopen()
+        state = self.status()
+        self.assertNotIn('starter',state)
+        self.assertFalse(state['enabled'])
+        self.assertEqual(state['manual']['status'],'idle')
+        self.assertEqual(state['settings']['focus'],'Alternative, Indie')
+        self.assertEqual(state['settings']['picks'],['Radiohead'])
+        self.assertFalse(self.work().called)
+        self.assertEqual(self.client.post('/api/discovery/run',headers=self.headers,json={}).status_code,202)
+        lookups = [call.args[0] for call in self.work().call_args_list]
+        self.assertTrue(any(q.startswith('Radiohead No Surprises') for q in lookups))
+        self.assertTrue(any(q.startswith('Indie music') for q in lookups))
+
+    def test_picks_guide_first_batch_then_local_mixes(self):
+        chosen = dict(styles=['Alternative','Pop'],picks=['Radiohead','Djo'])
+        self.assertEqual(self.client.post('/api/starter',headers=self.headers,json=dict(
+            action='download',token='',**chosen)).status_code,202)
+        self.reopen()
+        lookups = [call.args[0] for call in self.work().call_args_list]
+        self.assertEqual(len(lookups),4)
+        self.assertTrue(any(q.startswith('Djo End of Beginning') for q in lookups))
+        self.assertEqual(self.status()['starter']['picks'],chosen['picks'])
+        self.send('dismiss')
+        self.reopen()
+        settings = self.status()['settings']
+        tracks = [dict(artist='Radiohead',genre='Alternative',affinity=1),dict(artist='Other',genre='Folk')]
+        discovery.apply_picks(tracks,settings)
+        self.assertGreater(tracks[0]['affinity'],3)
+        self.assertNotIn('affinity',tracks[1])
+        guided = discovery.discovery_queries([],{'radiohead'},random.Random(4),settings)
+        self.assertFalse(any('Radiohead' in q[0] for q in guided))
+        self.assertTrue(any('Djo' in q[0] for q in guided))
+
+    def test_advanced_preferences_survive_reopening_and_song_discovery_stays_specific(self):
+        self.send('dismiss')
+        self.client.patch('/api/discovery',headers=self.headers,json={'settings':dict(
+            focus='ambient',picks=['Djo'],daily_limit=2,profile_mode='strong',batch_size=7)})
+        self.reopen()
+        response = self.client.patch('/api/discovery',headers=self.headers,json={'settings':dict(
+            focus='Pop, Alternative',profile_guide=False,picks=['Radiohead'])})
+        config = response.json['settings']
+        self.assertEqual((config['daily_limit'],config['batch_size'],config['profile_mode']),(2,7,'strong'))
+        example = dict(artist='Artist 1', title='First song', genre='Pop', plays=6, liked=True,album='')
+        queries = discovery.discovery_queries([example],set(),random.Random(3),config,from_song=True)
+        self.assertTrue(queries)
+        self.assertTrue(all('Artist 1' in q[0] and 'Radiohead' not in q[0] for q in queries))
+        self.assertFalse(response.json['enabled'])
 
     def test_retry_after_empty_results_fetches_fresh_matches(self):
         self.send()

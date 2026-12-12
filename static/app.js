@@ -9,7 +9,7 @@ const dialog = $('dialog');
 const token = document.querySelector('meta[name=muso-token]').content;
 let tracks = [], playlists = [], smartLists = [], jobs = [], view = 'library', filter = '';
 let daily = null, lastPlay = 0, refreshSequence = 0;
-let updateDailyControls;
+let updateDailyControls, closeTaste;
 let queue = [], current = '', history = [], shuffle = false, repeat = 0, counted = false;
 let sleepTimer, toastTimer, importing = false;
 let sleepUntil = 0, sleepAfterSong = false;
@@ -67,7 +67,8 @@ const iconPaths = {
   clock: 'M12 8v5l3 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
   check: 'M4 12l5 5L20 6',
   arrow: 'M9 5l7 7-7 7',
-  sort: 'M3 5h18M3 12h12M3 19h6',
+  sort: 'M3 5h12M3 11h9M3 17h6M18 8v12m-3-3 3 3 3-3',
+  select: 'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2M7 12l3 3 7-7',
   settings: 'M10 3h4l.6 2.2 1.8 1 2.3-.6 2 3.6-1.6 1.7v2.2l1.6 1.7-2 3.6-2.3-.6-1.8 1L14 21h-4l-.6-2.2-1.8-1-2.3.6-2-3.6 1.6-1.7v-2.2L3.3 9.2l2-3.6 2.3.6 1.8-1ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
   more: 'M5 12h.01M12 12h.01M19 12h.01'
 };
@@ -219,7 +220,7 @@ function restoreBrowsing() {
     if (!validView) return 0;
     view = saved.view;
     filter = typeof saved.filter === 'string' ? saved.filter.slice(0, 300) : '';
-    if (['default', 'recent', 'plays', 'title', 'artist'].includes(saved.sortOrder)) sortOrder = saved.sortOrder;
+    if (['default', 'newest', 'recent', 'plays', 'title', 'artist'].includes(saved.sortOrder)) sortOrder = saved.sortOrder;
     if (mixes.some(mix => mix[0] === saved.activeMix)) activeMix = saved.activeMix;
     if (['songs', 'artist', 'album', 'genre'].includes(saved.browseBy)) browseBy = saved.browseBy;
     browseGroup = typeof saved.browseGroup === 'string' ? saved.browseGroup.slice(0, 650) : '';
@@ -319,6 +320,9 @@ function initializeLibrary() {
       window.scrollTo({top, behavior: 'instant'});
       libraryReady = true;
       saveBrowsing();
+      if (daily?.starter && daily.manual.status === 'idle' && view === 'library' && !dialog.open) {
+        try { await openTaste(true); } catch (error) { toast(error.message); }
+      }
     }).catch(error => {
       $('status').classList.remove('idle');
       $('status').textContent = 'Waiting for Muso · reconnecting automatically';
@@ -959,15 +963,21 @@ function discoveryHelp() {
   modal('How discovery works', content);
 }
 
-// Only the shareable edition opts into this card. Starting a mix is a
+// Both Android editions use the same first-run flow. Starting a mix is a
 // deliberate action, independent of the recurring discovery switch.
 function starterMixCard(state) {
   const {manual, starter, token} = state;
   const busy = ['queued', 'running'].includes(manual.status);
   const left = Math.max(0, starter.target - manual.added);
-  const choosing = !busy && left > 0 && !tracks.length;
-  const selectedStyles = new Set(starter.styles);
-  const card = node('section', undefined, 'starter-card' + (choosing ? ' welcome' : ''));
+  const card = node('section', undefined, 'starter-card');
+  if (manual.status === 'idle') {
+    $('heading').textContent = 'Your first mix.';
+    $('summary').textContent = 'Choose a few favourites to start.';
+    card.classList.add('start-taste');
+    card.append(button('Find your sound', () => openTaste(true), 'primary'));
+    $('body').append(card);
+    return;
+  }
   card.setAttribute('aria-label', 'Starter mix');
   const message = node('p', '', 'starter-message');
   message.setAttribute('role','status');
@@ -980,7 +990,7 @@ function starterMixCard(state) {
     const buttons = [...card.querySelectorAll('button')];
     buttons.forEach(item => item.disabled = true);
     try {
-      await api('starter','POST',{action, token, styles:[...selectedStyles]});
+      await api('starter','POST',{action, token, styles:starter.styles, picks:starter.picks});
       await refresh({prune:false});
     } catch(error) {
       // An interrupted response can still mean the worker accepted the request.
@@ -996,46 +1006,26 @@ function starterMixCard(state) {
     $('eyebrow').textContent = 'WELCOME TO MUSO';
     $('summary').textContent = busy ? 'Finding music for you' : 'No backup needed';
   }
-  const download = button(failed ? 'Try again' : 'Download ' + left + (left === 1 ? ' song' : ' songs'),
-    () => choose('download'), 'primary');
+  const download = button('Try again', () => choose('download'), 'primary');
   download.prepend(icon('download'));
-  if (choosing) {
-    const head = node('strong', 'What do you like?');
-    const styles = node('div',undefined,'starter-choices');
-    styles.setAttribute('role','group');
-    styles.setAttribute('aria-label','Music styles');
-    for (const label of starter.choices) {
-      const choice = button(label, () => {
-        if (selectedStyles.has(label)) selectedStyles.delete(label);
-        else selectedStyles.add(label);
-        choice.setAttribute('aria-pressed',selectedStyles.has(label));
-        download.disabled = !selectedStyles.size;
-        message.textContent = selectedStyles.size ? '' : 'Choose a style to start.';
-      });
-      choice.setAttribute('aria-pressed',selectedStyles.has(label));
-      styles.append(choice);
-    }
-    card.append(head, styles, node('p','Muso will look for up to five studio tracks to save on this phone. Wi-Fi is best. Daily downloads stay off.','starter-hint'));
-  } else {
-    const title = node('strong',left ? 'Starter mix' : 'Your mix is ready');
-    const count = node('span', manual.added + ' of ' + starter.target + ' saved');
-    const top = node('div', undefined, 'starter-progress');
-    top.append(title,count);
-    const bar = node('progress');
-    bar.setAttribute('aria-label','Starter songs saved');
-    bar.max = starter.target;
-    bar.value = manual.added;
-    card.append(top,bar);
-  }
+  const title = node('strong',left ? 'Starter mix' : 'Your mix is ready');
+  const count = node('span', manual.added + ' of ' + starter.target + ' saved');
+  const top = node('div', undefined, 'starter-progress');
+  top.append(title,count);
+  const bar = node('progress');
+  bar.setAttribute('aria-label','Starter songs saved');
+  bar.max = starter.target;
+  bar.value = manual.added;
+  card.append(top,bar);
   if (busy) {
     message.textContent = tracks.length ? 'You can play saved songs now.' : 'Looking for studio recordings. Keep Muso open while it downloads.';
   } else if (failed) {
     message.textContent = manual.status === 'failed'
       ? 'Some songs couldn’t be saved. Check your connection or try again later.'
-      : choosing ? 'No studio matches found. Try another style.' : 'No more studio matches. Try again later.';
+      : 'No more studio matches. Try another style.';
   }
-  if (left && !busy) actions.append(download);
-  const exit = button(busy ? 'Stop' : manual.status === 'idle' ? 'Skip' : 'Done', () => choose('dismiss'), 'quiet');
+  if (left && !busy) actions.append(download, button('Edit picks', () => openTaste(true), 'quiet'));
+  const exit = button(busy ? 'Stop' : 'Done', () => choose('dismiss'), 'quiet');
   actions.append(exit);
   card.append(message,actions);
   $('body').append(card);
@@ -1098,6 +1088,16 @@ function renderView() {
     const updateSound = daily?.sound?.length ? soundCard(localMix, daily.sound) : null;
     if (tracks.length || updateSound) $('body').append(localMix);
     const search = form('Song and artist', 'Song or artist', 'Search', query => searchInto(query, results));
+    const onlineInput = search.querySelector('input');
+    const submitSearch = search.querySelector('button');
+    submitSearch.setAttribute('aria-label','Search');
+    submitSearch.replaceChildren(icon('search'),node('span','Search'));
+    const onlineClear = iconButton('close', () => {
+      onlineInput.value = ''; clearResults(results); onlineInput.focus(); syncSearch();
+    }, 'Clear online search');
+    function syncSearch() { onlineClear.hidden = !onlineInput.value; }
+    search.insertBefore(onlineClear,submitSearch);
+    onlineInput.addEventListener('input', syncSearch);
     const controls = node('div', undefined, 'card discovery-panel');
     const review = button('Review suggestions', () => searchInto(null, results));
     const status = node('p');
@@ -1119,6 +1119,9 @@ function renderView() {
       daily = await api('discovery/cancel', 'POST', {}); updateDaily();
     });
     const direction = node('p', '', 'muted discovery-direction');
+    const taste = button('', () => openTaste(!!daily.starter && daily.manual.status === 'idle'), 'edit-taste', 'Music taste');
+    const tasteText = node('span');
+    taste.append(icon('disc'),tasteText,icon('arrow'));
     const seedSummary = node('p', '', 'discovery-seed muted');
     const unheard = button('Play unheard finds', async () => {
       await refresh();
@@ -1139,8 +1142,11 @@ function renderView() {
         config.profile_guide ? 'Your sound' : config.focus;
       const request = daily.manual;
       const fromSong = daily.seed && ['queued', 'running'].includes(request?.status);
+      const names = config.picks || [];
+      tasteText.replaceChildren(node('strong','Music taste'), node('small',
+        names.length ? names.join(' · ') : config.profile_guide || !styles ? 'Choose genres and artists' : styles));
       direction.textContent = `${discoveryModes[config.mode] || 'Balanced'} · Up to ${daily.batch_size || 5} per batch`
-        + (fromSong ? ' · Song-based discovery' : styles ? ` · ${styles}` : '') + (config.exclude_anime ? ' · Anime excluded' : '')
+        + (fromSong ? ' · Song-based discovery' : '') + (config.exclude_anime ? ' · Anime excluded' : '')
         + (config.studio_only !== false ? ' · Studio only' : '');
       const unheardCount = tracks.filter(track => track.discovered_on && !track.plays).length;
       unheard.hidden = !unheardCount;
@@ -1184,7 +1190,7 @@ function renderView() {
       const settings = button('Discovery settings', discoverySettings, 'icon-only settings-link', 'Discovery settings');
       settings.prepend(icon('settings'));
       online.append(node('strong', 'Online discovery'), settings);
-      controls.append(online, direction, seedSummary, actions, explanation, runStatus, finds, automatic, configure);
+      controls.append(online, taste, direction, seedSummary, actions, explanation, runStatus, finds, automatic, configure);
       updateDaily();
       updateDailyControls = updateDaily;
       $('body').append(controls);
@@ -1200,6 +1206,7 @@ function renderView() {
       displayResults(results, lastSearch);
     }
     else lastSearch = null;
+    syncSearch();
     return;
   }
   const collection = playlist ? playlist.tracks.map(trackById).filter(Boolean) : (view === 'library' ? mixTracks(activeMix) : tracks).filter(track => {
@@ -1293,15 +1300,17 @@ function renderView() {
   for (const [value, label] of [
     ['default', playlist ? 'Original' : activeMix === 'favourites' ? 'Top liked'
       : activeMix === 'rediscover' ? 'Oldest' : 'Newest'],
-    ['recent', 'Recent'], ['plays', 'Most plays'],
+    ['newest', 'Newest'], ['recent', 'Recent'], ['plays', 'Most plays'],
     ['title', 'Title'], ['artist', 'Artist']
   ]) {
     const option = node('option', label);
     option.value = value;
     sort.append(option);
   }
+  const baseOrder = sort.options[0].textContent;
   sort.value = sortOrder;
   const comparators = {
+    newest: (a, b) => b.created - a.created,
     recent: (a, b) => (b.last_played || 0) - (a.last_played || 0),
     plays: (a, b) => b.plays - a.plays,
     title: (a, b) => trackOrder.compare(a.title, b.title),
@@ -1312,7 +1321,8 @@ function renderView() {
     if (filter.trim() && shown.length === 1) return playSearch(shown, 0, collection);
     playMix(shown);
   }, 'primary');
-  playAll.prepend(icon('play'));
+  playAll.replaceChildren(icon('play'),node('span','Play all'));
+  playAll.setAttribute('aria-label','Play all');
   const shuffleAll = button('Shuffle play', () => {
     if (!shown.length) return;
     const shuffled = [...shown];
@@ -1328,7 +1338,7 @@ function renderView() {
     selected.clear();
     render();
   });
-  for (const [control, symbol, label] of [[shuffleAll, 'shuffle', 'Shuffle play'], [selectSongs, 'check', 'Select songs']]) {
+  for (const [control, symbol, label] of [[shuffleAll, 'shuffle', 'Shuffle play'], [selectSongs, 'select', 'Select songs']]) {
     control.setAttribute('aria-label', label);
     control.title = label;
     control.classList.add('compact-action');
@@ -1338,7 +1348,9 @@ function renderView() {
   const resultsCount = node('p', '', 'muted results-count');
   resultsCount.setAttribute('role', 'status');
   resultsCount.setAttribute('aria-live', 'polite');
-  const list = node('div');
+  const matchStats = node('div',undefined,'match-stats');
+  matchStats.setAttribute('aria-hidden','true');
+  const list = node('div',undefined,'song-list');
   let shown = [];
   const pages = node('div', undefined, 'library-pages');
   const pageCount = node('span', '', 'muted'); pageCount.setAttribute('role', 'status');
@@ -1413,16 +1425,41 @@ function renderView() {
   function renderList() {
     clearSearch.hidden = !filter;
     document.body.classList.toggle('is-filtering', !!filter.trim());
+    const ranking = filter.trim() && view === 'library' && !activeMix;
+    if (!ranking && baseOrder === 'Newest' && sortOrder === 'newest') {
+      sort.value = sortOrder = 'default';
+    }
     const pageKey = JSON.stringify([view, filter, sortOrder, activeMix, browseBy, browseGroup, findsFilter]);
     if (libraryPage.key !== pageKey) libraryPage = {key: pageKey, limit: 150};
     const words = normaliseSearch(filter).trim().split(/\s+/);
     shown = collection.filter(track => {
       return (!groupFilter || groupFilter.has(track.id)) && MusoMix.matches(track, words);
     });
+    sort.options[0].textContent = ranking ? 'Best match' : baseOrder;
+    sort.options[1].hidden = !ranking && sortOrder !== 'newest';
     if (comparators[sortOrder]) shown.sort(comparators[sortOrder]);
+    else if (ranking) {
+      // Score once per result. Stable buckets keep the library order on ties.
+      const phrase = words.join(' ');
+      const buckets = [[],[],[],[],[],[]];
+      for (const track of shown) {
+        const title = normaliseSearch(playerTitle(track)), artist = normaliseSearch(track.artist);
+        const score = title === phrase ? 0 : artist === phrase ? 1
+          : title.startsWith(phrase) ? 2 : artist.startsWith(phrase) ? 3
+          : words.every(w => title.includes(w) || artist.includes(w)) ? 4 : 5;
+        buckets[score].push(track);
+      }
+      shown = buckets.flat();
+    }
     playAll.disabled = !shown.length;
     shuffleAll.disabled = !shown.length;
-    resultsCount.textContent = `${shown.length} ${shown.length === 1 ? 'song' : 'songs'} · ${totalTime(shown.reduce((sum, track) => sum + (track.duration || 0), 0))} total`;
+    const count = shown.length + (shown.length === 1 ? ' song' : ' songs');
+    const duration = totalTime(shown.reduce((sum,t) => sum + (t.duration || 0),0));
+    resultsCount.textContent = count + ' · ' + duration + ' total';
+    const order = sort.options[sort.selectedIndex].textContent;
+    matchStats.replaceChildren(node('strong',count), node('small',duration + ' · ' + order));
+    sort.title = 'Sort songs · ' + order;
+    tools.classList.toggle('no-matches', !shown.length && toolbar.children.length === 1);
     updateSelection();
     list.replaceChildren();
     appendRows(0, Math.min(libraryPage.limit, shown.length));
@@ -1457,6 +1494,7 @@ function renderView() {
         navigate('discover');
         const field = $('search-dock').querySelector('input');
         field.value = query;
+        field.dispatchEvent(new Event('input', {bubbles:true}));
         field.focus();
       }));
       list.append(empty);
@@ -1467,7 +1505,9 @@ function renderView() {
     if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); input.blur(); }
   };
   sort.onchange = () => { sortOrder = sort.value; renderList(); };
-  toolbar.append(sort);
+  const sorting = node('div',undefined,'sort-control');
+  sorting.append(icon('sort'),sort);
+  toolbar.append(sorting);
   const collectionActions = node('div', undefined, 'actions collection-actions');
   if (!selecting) collectionActions.append(playAll, shuffleAll, selectSongs);
   if (playlist) {
@@ -1481,7 +1521,7 @@ function renderView() {
     heroActions.append(edit, enqueue);
   }
   const tools = node('div', undefined, 'collection-tools');
-  tools.append(collectionActions, toolbar);
+  tools.append(matchStats,collectionActions,toolbar);
   $('body').append(tools, resultsCount, selectionBar, list, pages);
   if (view === 'library' && !tracks.length) {
     tools.hidden = resultsCount.hidden = true;
@@ -1504,9 +1544,14 @@ function artKey(id) {
 }
 function playerTitle(track) {
   const title = track?.title?.trim() || '', artist = track?.artist?.trim();
-  if (!artist || title.slice(0,artist.length).toLowerCase() !== artist.toLowerCase()) return title;
-  const rest = title.slice(artist.length);
-  return /^ [-–—] /.test(rest) ? rest.slice(3).trim() || title : title;
+  // Strip upload labels for display only. Keep release/remaster information
+  // and always leave original metadata intact for search and editing.
+  let clean = title;
+  if (artist && title.slice(0,artist.length).toLowerCase() === artist.toLowerCase()) {
+    const rest = title.slice(artist.length);
+    if (/^ [-–—] /.test(rest)) clean = rest.slice(3).trim() || title;
+  }
+  return clean.replace(/(?:\s*[\[(](?:(?:official\s+)?(?:music\s+video|video|audio|lyric[s]? video)|(?:4k|hd)(?:\s+(?:upgrade|remaster(?:ed)?))?)[\])])+\s*$/i,'').trim() || clean;
 }
 
 function playerArt(element, track) {
@@ -1563,6 +1608,17 @@ function coverArt(element, track) {
   element.append(image);
 }
 
+function matchText(tag, value) {
+  const el = node(tag,value);
+  const query = filter.trim().toLocaleLowerCase();
+  if (query && !selecting) {
+    const index = value.toLocaleLowerCase().indexOf(query);
+    if (index >= 0) el.replaceChildren(document.createTextNode(value.slice(0,index)),
+      node('mark',value.slice(index,index + query.length)),document.createTextNode(value.slice(index + query.length)));
+  }
+  return el;
+}
+
 function row(track, play) {
   const item = node('div', undefined, 'track');
   item.dataset.trackId = track.id;
@@ -1574,7 +1630,7 @@ function row(track, play) {
   if (track.duration) detail.push(time(track.duration));
   if (view === 'library' && browseBy === 'album' && track.album) detail.push(track.album);
   if (view === 'finds') detail.push(track.discovered_on);
-  caption.append(node('strong', playerTitle(track) || track.title), node('small', detail.join(' · ')));
+  caption.append(matchText('strong',playerTitle(track) || track.title),matchText('small',detail.join(' · ')));
   const cover = node('span', '', 'cover');
   coverArt(cover, track);
   song.append(cover, caption);
@@ -2258,7 +2314,7 @@ function clearResults(results) {
 
 function displayResults(results, batch) {
   const bar = node('div', undefined, 'result-heading');
-  bar.append(node('strong', batch.review ? 'Suggested for you' : 'Search results'),
+  bar.append(node('strong', batch.review ? 'Suggested for you' : (batch.items.length === 1 ? '1 result' : batch.items.length + ' results')),
     button('Clear results', () => clearResults(results), 'quiet'));
   results.replaceChildren(bar);
   if (batch.review) results.append(node('p', 'Choose what to import. These go to your library through Imports.', 'muted'));
@@ -2275,6 +2331,7 @@ function resultStatus(action, url) {
   const failed = match?.status === 'failed';
   action.textContent = ready ? 'Play saved song' : failed ? 'Review failure' : pending ? 'View import' : 'Import audio';
   action.classList.toggle('primary', !ready && !pending && !failed);
+  action.prepend(icon(ready ? 'play' : pending ? 'clock' : failed ? 'refresh' : 'download'));
   action.disabled = false;
   action.onclick = async () => {
     if (ready) return playSearch([ready]);
@@ -2285,7 +2342,6 @@ function resultStatus(action, url) {
     try {
       const result = await api('import', 'POST', {url, title:action.dataset.title});
       if (result.track_id) action.dataset.saved = result.track_id;
-      toast(result.message || 'Queued · Check progress in Imports');
       await poll();
     } catch (error) { toast(error.message); }
     finally {
@@ -2323,8 +2379,18 @@ function candidates(results, job, review = false) {
       actions.append(action);
     }
     actions.append(link);
-    if (result.kind) card.append(node('small', result.kind, 'recording-kind'));
-    card.append(node('strong', result.title), node('p', result.artist + (result.duration ? ' · ' + time(result.duration) : ''), 'muted'));
+    const details = node('div',undefined,'recording-info');
+    if (!job) {
+      card.classList.add('online-result');
+      const art = node('span',undefined,'cover');
+      coverArt(art,{id:result.url});
+      card.append(art);
+    }
+    const artist = result.artist.replace(/\s*- Topic$/i,'');
+    if (result.kind) details.append(node('small', result.kind, 'recording-kind'));
+    details.append(node('strong', playerTitle({title:result.title, artist})),
+      node('p',artist + (result.duration ? ' · ' + time(result.duration) : ''),'muted'));
+    card.append(details);
     if (result.reason) card.append(node('small', result.reason, 'match-reason'));
     card.append(actions);
     list.append(card);
@@ -2465,8 +2531,6 @@ function playSearch(matches, index = 0, context = tracks) {
   }
   playTrack(song.id, false);
   if (sleepAfterSong) toast('Sleep timer · Stops after this song');
-  else if (queue.length) toast('Up next · ' + trackById(queue[0]).title);
-  else toast('Save another song to keep listening after this one');
 }
 
 function start(collection, index) {
@@ -3248,6 +3312,7 @@ if (native) {
   $('install').hidden = true;
   let lastPresentation = '', lastNativeIds, lastNativeIndex, lastNativeTracks;
   native.handleBack = () => {
+    if (closeTaste) { closeTaste(); return true; }
     if (dialog.open) { closeSheet(); return true; }
     if (selecting) { selecting = false; selected.clear(); }
     else if (filter) filter = '';

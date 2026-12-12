@@ -1,12 +1,18 @@
-# Muso Android 11.5
+# Muso Android 12.0
 
 This APK bundles the existing Muso interface and Flask library logic in the app with Chaquopy. Requests run in process: **no Termux, localhost server, port, shell or separate installation is required**. Native Media3 ExoPlayer and a MediaSessionService own audio playback, the queue, media notification, Bluetooth transport, audio focus, headphones disconnect handling, sleep timers and listening counts. Closing/recreating the screen does not own or stop music.
 
-## Muso Starter 11.5.1
+## Music taste in 12.0.0
+
+On an empty first launch, both editions offer 18 genres. Choose up to six, then optionally pick up to three artists. Search by artist or song or browse Popular and Trending. The presets in `presets.py` are a December 2026 snapshot of public Spotify playlists. The picker runs offline.
+
+**Skip** leaves preferences unchanged. **Save only** guides future discovery without requesting audio. **Download 5 songs** starts a single search for up to five studio recordings. Keep Muso open while it searches. Availability depends on the source. Retry requests only the songs still missing. Stop keeps saved tracks. Daily downloads remain off until explicitly enabled.
+
+Existing listeners can open **Discover → Music taste** to edit preferences. A normal update keeps the existing library and does not repeat setup. Library search now defaults to Best match, highlights matching text and offers a direct route to online search for missing songs. Automatic playback transitions no longer put a banner over the list.
+
+## Muso Starter
 
 Build with `gradle :app:assemblePhoneRelease -PmusoStarter=true` from this directory. Android builds on GitHub branches ending in `-starter` also select this edition. The resulting app installs separately as `app.muso.player.starter`. Sign the release APK without adding any personal profile.
-
-On an empty first launch, choose one or more styles and tap **Download 5 songs** or **Skip**. Keep Muso open while it looks for studio recordings. Availability depends on the source. Retry requests only the songs still missing. Stop keeps saved tracks. Daily downloads remain off until explicitly enabled.
 
 ## What's new in 11.5.0
 

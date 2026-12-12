@@ -10,7 +10,7 @@ val starterBuild = providers.gradleProperty("musoStarter").map { it.toBoolean() 
     .getOrElse(false)
 val appLabel = if (starterBuild) "Muso Starter" else "Muso"
 val prepareCore by tasks.registering(Sync::class) {
-    from("../..") { include("app.py", "importer.py", "discovery.py", "backup.py", "recordings.py", "taste.py") }
+    from("../..") { include("app.py", "importer.py", "discovery.py", "backup.py", "recordings.py", "taste.py", "presets.py") }
     into(layout.buildDirectory.dir("generated/python"))
 }
 val prepareWeb by tasks.registering(Sync::class) {
@@ -29,8 +29,8 @@ android {
         applicationId = if (starterBuild) "app.muso.player.starter" else if (personalBuild) "app.muso.player.personal" else "app.muso.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = if (starterBuild) 23 else 22
-        versionName = if (starterBuild) "11.5.1" else "11.5.0"
+        versionCode = 24
+        versionName = "12.0.0"
         manifestPlaceholders["musoAppLabel"] = appLabel
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
