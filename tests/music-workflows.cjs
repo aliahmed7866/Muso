@@ -90,7 +90,7 @@ const fs = require('node:fs');
       return route.fulfill({json:{id:'example'}});
     });
     await page.route('**/api/search/tasks/example', route => route.fulfill({json:{status:'done',results:
-      [1,2].map(i=>({title:'Song '+i,artist:'New artist',duration:180,url:'https://www.youtube.com/watch?v=abcdefghij'+i,reason:'Style match.'}))}}));
+      [1,2].map(i=>({title:'Song '+i,artist:'New artist',kind:'Release audio',duration:180,url:'https://www.youtube.com/watch?v=abcdefghij'+i,reason:'Style match.'}))}}));
     await button('Review suggestions').click();
     await page.waitForSelector('.recording');
     assert.equal(await page.evaluate(() => jobs.length), 0);
@@ -106,6 +106,39 @@ const fs = require('node:fs');
     assert.equal(requests,1);
     await button('Clear results').click();
     assert.equal(await page.locator('.recording').count(),0);
+    await button('Library').click();
+    await field('Filter songs').fill('amber');
+    await page.evaluate(() => { queue = []; repeat = 2; });
+    await button('Play Amber').click();
+    await page.waitForFunction(() => current === '0' && audio.readyState >= 2 && !audio.paused);
+    const next = await page.evaluate(() => {
+      if (repeat !== 0 || !queue.length || queue.includes(current)) throw Error('Broken continuation');
+      const upcoming = queue[0];
+      audio.currentTime = audio.duration - 0.5;
+      return upcoming;
+    });
+    await page.waitForFunction(id => current === id && !audio.paused, next, {timeout:6500});
+    await page.evaluate(() => audio.pause());
+    await field('Filter songs').fill('amber artist 0');
+    await button('Play all').click();
+    await page.waitForFunction(() => current === '0' && queue.length > 0);
+    await page.evaluate(() => {
+      audio.pause();
+      trackMenu({...trackById('0'),source:'youtube',source_url:'https://www.youtube.com/watch?v=abcdefghij0'});
+    });
+    await button('Find studio version').click();
+    await page.locator('.studio-results .recording').first().waitFor();
+    assert.equal(await field('Find studio audio').inputValue(),'Amber Artist 0');
+    for (const width of [320,390]) {
+      await page.setViewportSize({width,height:width === 320 ? 568 : 844});
+      assert.ok(await page.locator('dialog').evaluate(d => d.scrollWidth <= d.clientWidth));
+      await capture('studio-'+width);
+    }
+    page.once('dialog', dialog => dialog.dismiss());
+    await button('Replace recording').first().click();
+    await button('Close').click();
+    assert.equal(await page.evaluate(() => jobs.length),2);
+    console.log('PASS: a filtered song reached its natural end and played the next track, single-result Play all, studio lookup and safe cancellation');
     assert.deepEqual(errors,[]);
     console.log('PASS: smart playlist editing and recovery, live membership, selection, deep queue moves and undo, timed mixes, review and multi-import');
   } finally {

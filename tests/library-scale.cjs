@@ -43,6 +43,11 @@ async function until(predicate) { for (let i=0;i<250;i++) { if(await predicate()
     assert.ok(d.getElementById('toast').textContent.includes('10,000'));
     await click('Done selecting');
     search('beyonce cafe');assert.equal(d.querySelectorAll('.track').length,1);assert.ok(d.querySelector('.track').textContent.includes('Beyoncé Café'));
+    d.querySelector('.track .song').click();
+    search('');
+    await until(()=>state.current==='large-11999');
+    assert.equal(state.ids.length,16,'A single match gets a bounded offline continuation');
+    assert.equal(new Set(state.ids).size,16,'No duplicate IDs in the search queue');
     search('Focus');assert.equal(d.querySelectorAll('.track').length,150);
     assert.ok(d.querySelector('.results-count').textContent.includes('520 songs'));
     await click('Play all');await until(()=>state.ids.length===520);

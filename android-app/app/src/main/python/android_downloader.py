@@ -1,9 +1,9 @@
 """Use yt-dlp as a library; Android cannot launch a Python/Node/FFmpeg shell."""
-import re
 import time
 import logging
 from pathlib import Path
-from importer import ImportFailure, normalize_link
+import recordings
+from importer import ImportFailure, RecordingRejected, check_recording, normalize_link
 
 
 def options(timeout=120):
@@ -15,20 +15,15 @@ def options(timeout=120):
                 noplaylist=True, cachedir=False, progress_hooks=[progress])
 
 
-def search(query):
+def search(query, *, versions=()):
     from yt_dlp import YoutubeDL
     query = str(query).strip()[:160]
     if not query:
         raise ImportFailure('Enter a song and artist to search.')
     try:
-        with YoutubeDL(dict(options(), extract_flat=True, playlistend=6)) as ydl:
-            data = ydl.extract_info('ytsearch6:' + query, download=False)
-        return [dict(title=e.get('title') or 'Untitled',
-                     artist=e.get('uploader') or e.get('channel') or 'YouTube',
-                     duration=e.get('duration') or 0,
-                     url='https://www.youtube.com/watch?v=' + e['id'])
-                for e in (data or {}).get('entries', []) if e and
-                re.fullmatch(r'[\w-]{11}', e.get('id', ''), re.ASCII)]
+        with YoutubeDL(dict(options(), extract_flat=True, playlistend=recordings.SEARCH_SIZE)) as ydl:
+            data = ydl.extract_info(f'ytsearch{recordings.SEARCH_SIZE}:' + recordings.search_query(query), download=False)
+        return recordings.results((data or {}).get('entries') or [], query, versions)
     except Exception as exc:
         raise ImportFailure(_failure_message(exc, search=True)) from exc
 
@@ -57,7 +52,7 @@ def _failure_message(exc, search=False):
     return 'The source could not be imported on Android. Retry, or try another recording.'
 
 
-def download(url, folder):
+def download(url, folder, *, versions=()):
     from yt_dlp import YoutubeDL
     from yt_dlp.utils import match_filter_func
     provider, canonical = normalize_link(url)
@@ -65,16 +60,35 @@ def download(url, folder):
         raise ImportFailure('Choose a YouTube recording first.')
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
+    limits = match_filter_func('!is_live & duration <= 3600')
+    rejection = None
+
+    def accept(info, *, incomplete=False):
+        nonlocal rejection
+        reason = limits(info, incomplete=incomplete)
+        if reason or incomplete:
+            return reason
+        try:
+            check_recording(info, provider, versions)
+        except RecordingRejected as exc:
+            rejection = exc
+            return str(exc)
+        return None
+
     opts = dict(options(900), format='bestaudio[vcodec=none]',
                 max_filesize=500 * 1024 * 1024,
-                match_filter=match_filter_func('!is_live & duration <= 3600'),
+                match_filter=accept,
                 outtmpl=str(folder / 'source.%(ext)s'), fixup='never')
     try:
         with YoutubeDL(opts) as ydl:
             info = ydl.extract_info(canonical, download=True)
+        if rejection:
+            raise rejection
         if not info or info.get('vcodec') != 'none':
             raise ImportFailure('This source did not offer a separate audio stream to Muso. '
                                 'Search for another official audio version.')
+        # Check the final metadata too, before reducing a video title to its track tag.
+        check_recording(info, provider, versions)
         ext = str(info.get('ext', ''))
         if ext not in {'mp3','m4a','opus','ogg','flac','wav','webm','aac'}:
             raise ImportFailure('This source returned an audio container that Android cannot play. '
@@ -82,8 +96,8 @@ def download(url, folder):
         path = folder / ('source.' + ext)
         if not path.is_file() or not path.stat().st_size:
             raise ImportFailure('The download finished without a usable audio file. Retry later.')
-        return path, dict(title=info.get('track') or info.get('title') or 'Untitled',
-                          artist=info.get('artist') or info.get('uploader') or 'Unknown artist',
+        title, artist = recordings.song_fields(info)
+        return path, dict(title=title, artist=artist,
                           album=info.get('album') or '', genre=info.get('genre') or '',
                           duration=info.get('duration') or 0, source=provider,
                           source_url=canonical, codec=info.get('acodec') or ext,
@@ -91,6 +105,8 @@ def download(url, folder):
     except ImportFailure:
         raise
     except Exception as exc:
+        if rejection:
+            raise rejection from exc
         # Keep the raw extractor error out of saved job messages. It can contain
         # a signed CDN URL, account details, or device-specific paths.
         logging.getLogger(__name__).warning('Android source import failed: %s', type(exc).__name__)

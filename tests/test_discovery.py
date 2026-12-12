@@ -108,7 +108,7 @@ class DiscoveryTests(unittest.TestCase):
         for title, option in [('Song (Live)', 'allow_live'), ('Song (Remix)', 'allow_remixes'), ('Song (Cover)', 'allow_covers')]:
             with self.subTest(title=title):
                 self.assertIsNone(discovery.candidate(self.entry(title=title), {**discovery.DEFAULT_SETTINGS, option: False}))
-                self.assertIsNotNone(discovery.candidate(self.entry(title=title), {**discovery.DEFAULT_SETTINGS, option: True}))
+                self.assertIsNotNone(discovery.candidate(self.entry(title=title), {**discovery.DEFAULT_SETTINGS, 'studio_only': False, option: True}))
         self.assertIsNotNone(discovery.candidate(self.entry(duration=45)))
         self.assertIsNone(discovery.candidate(self.entry(duration=1200)))
         self.assertIsNotNone(discovery.candidate(self.entry(duration=1200), {**discovery.DEFAULT_SETTINGS, 'long_tracks': True}))
@@ -144,7 +144,7 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_settings_change_during_download_stops_old_batch(self):
         self.start()
-        self.process([self.entry()], lambda: self.change(allow_live=False))
+        self.process([self.entry()], lambda: self.change(allow_live=True))
         self.assertEqual(self.status()['manual']['status'], 'cancelled')
         self.assertEqual(self.status()['manual']['added'], 0)
         self.assertEqual(len(self.client.get('/api/library').json['tracks']), 2)

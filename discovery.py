@@ -10,6 +10,7 @@ import unicodedata
 from datetime import date
 
 import importer
+import recordings
 
 
 def key(value):
@@ -77,7 +78,7 @@ def same_recording(db, metadata):
 TOP_GENRES = ('Bedroom Pop', 'Art Pop', 'Desi Pop', 'Soft Rock')
 DEFAULT_SETTINGS = {
     'mode': 'balanced', 'seeds': 'library', 'focus': ', '.join(TOP_GENRES), 'batch_size': 5, 'daily_limit': 5,
-    'allow_live': True, 'allow_remixes': True, 'allow_covers': False, 'long_tracks': False,
+    'studio_only': True, 'allow_live': False, 'allow_remixes': False, 'allow_covers': False, 'long_tracks': False,
     'exclude_anime': True,
 }
 
@@ -108,7 +109,7 @@ def validate_settings(update, current=None):
         if name in ('batch_size', 'daily_limit'):
             if type(value) is not int or not 1 <= value <= 10:
                 raise ValueError('Song limits must be whole numbers from 1 to 10.')
-        elif name in ('allow_live', 'allow_remixes', 'allow_covers', 'long_tracks', 'exclude_anime'):
+        elif name in ('studio_only', 'allow_live', 'allow_remixes', 'allow_covers', 'long_tracks', 'exclude_anime'):
             if type(value) is not bool:
                 raise ValueError('Version choices must be true or false.')
         elif name == 'mode':
@@ -148,14 +149,7 @@ def settings(db):
 def allowed_version(title, duration, config):
     if not 30 <= duration <= (1800 if config['long_tracks'] else 540):
         return False
-    if re.search(r'\b(playlist|karaoke|reaction|slowed|sped up|type beat|hour mix|full album)\b', title, re.I):
-        return False
-    for option, pattern in [('allow_live', r'\b(live|concert|session)\b'),
-                            ('allow_remixes', r'\b(remix|rework|edit|mashup)\b'),
-                            ('allow_covers', r'\b(cover|tribute)\b')]:
-        if not config[option] and re.search(pattern, title, re.I):
-            return False
-    return True
+    return not recordings.excluded(title, recordings.options(config).get('versions', ()))
 
 
 def candidate(entry, config=None):
@@ -166,15 +160,10 @@ def candidate(entry, config=None):
     if (not isinstance(entry.get('duration'), (float, int)) or not allowed_style(entry, config)
             or not allowed_version(title, entry['duration'], config)):
         return None
-    topic = artist.casefold().endswith(' - topic')
-    official = bool(re.search(r'\bofficial (?:audio|music video)\b', title, re.I))
-    if not (topic or official or artist.lower().endswith('vevo')):
+    raw = dict(entry, channel=artist, artist='')
+    if not recordings.classify(raw, **recordings.options(config)):
         return None
-    artist = re.sub(r'\s*(?:- Topic|VEVO)$', '', artist, flags=re.I).strip()
-    title = re.sub(r'\s*[\[(]official (?:audio|music video)[\])]\s*$', '', title, flags=re.I)
-    prefix = artist + ' - '
-    if title.casefold().startswith(prefix.casefold()):
-        title = title[len(prefix):]
+    title, artist = recordings.song_fields(dict(raw, artist=artist))
     return (title, artist) if title.strip() and artist.strip() else None
 
 
@@ -230,17 +219,19 @@ def discovery_queries(seeds, blocked_artists, rng, config=None, *, from_song=Fal
     return queries[:9]
 
 
-def cached_search(store, query):
+def cached_search(store, query, config=None):
     # One worker owns this small cache. Every reuse still applies current exclusions,
-    # library membership and duplicate checks. Avoid fetching the same six results per song.
+    # library membership and duplicate checks. Separate caches for different version choices.
     now = time.monotonic()
     store.discovery_cache = {q: v for q, v in store.discovery_cache.items() if now - v[0] < 300}
-    if query not in store.discovery_cache:
-        results = importer.search(query)
+    options = recordings.options(config or DEFAULT_SETTINGS)
+    cache_key = (query, options['versions']) if options else query
+    if cache_key not in store.discovery_cache:
+        results = importer.search(query, **options)
         if len(store.discovery_cache) >= 24:
             del store.discovery_cache[next(iter(store.discovery_cache))]
-        store.discovery_cache[query] = (now, results)
-    return store.discovery_cache[query][1]
+        store.discovery_cache[cache_key] = (now, results)
+    return store.discovery_cache[cache_key][1]
 
 
 def run(store, day, manual=False, context=None, *, review=False):
@@ -309,7 +300,7 @@ def run(store, day, manual=False, context=None, *, review=False):
             if result:
                 return result
         try:
-            entries = importer.search(query) if review else cached_search(store, query)
+            entries = importer.search(query, **recordings.options(config)) if review else cached_search(store, query, config)
         except importer.ImportFailure as exc:
             failures.append(exc)
             continue
@@ -345,7 +336,8 @@ def run(store, day, manual=False, context=None, *, review=False):
                 "SELECT coalesce(selected_url,url) FROM jobs WHERE status IN ('queued','working','needs_match')")}
             for _, _, entry, title, performer, reason in sorted(matches, key=lambda match: match[:2], reverse=True):
                 identity = song_key(title, performer)
-                song = dict(title=title, artist=performer, duration=entry['duration'], url=entry['url'], reason=reason)
+                song = dict(title=title, artist=performer, duration=entry['duration'], url=entry['url'], reason=reason,
+                            kind=entry.get('kind', ''))
                 if (identity in identities or entry['url'] in pending or store.saved_source(db, entry['url'])
                         or same_recording(db, song) or is_blocked(db, title, performer)):
                     continue
@@ -367,7 +359,7 @@ def run(store, day, manual=False, context=None, *, review=False):
         folder = store.temp / ('discovery-' + hashlib.sha256(entry['url'].encode()).hexdigest()[:20])
         shutil.rmtree(folder, ignore_errors=True)
         try:
-            path, metadata = importer.download(entry['url'], folder)
+            path, metadata = importer.download(entry['url'], folder, **recordings.options(config))
             if key(metadata['title']) == key(entry['title']):
                 metadata['title'] = title
             if key(metadata['artist']) == key(entry['artist']):

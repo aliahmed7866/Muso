@@ -595,6 +595,16 @@ body.keyboard-search main { padding: 0 16px 12px; }
 .import-card>small:first-child { color: var(--lime); }
 .import-card.job-failed>small:first-child { color: #ffb19e; }
 .import-card.job-needs_match>small:first-child { color: var(--purple); }
+.recording-kind, .current-recording small {
+  display: block; color: var(--lime); font-weight: 650; font-size: 12px; margin-bottom: 6px;
+}
+.current-recording {
+  display: grid; gap: 3px; padding: 12px 15px; border-left: 3px solid var(--lime);
+  border-radius: 3px 12px 12px 3px; background: #ffffff08; overflow-wrap: anywhere;
+}
+.current-recording span { font-size: 14px; color: var(--muted); }
+.studio-results { margin-top: 12px; min-width: 0; }
+.discovery-check[hidden] { display: none; }
 .recording strong { overflow-wrap: anywhere; }
 .recording a { padding-block: 12px; font-size: 13px; }
 @media (max-width:720px) {

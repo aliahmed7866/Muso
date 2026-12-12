@@ -283,8 +283,25 @@ class AndroidPlayerTest {
             assertEquals(0, state().getJSONArray("ids").length())
             assertFalse(state().getBoolean("playing"))
             command(JSONObject().put("op", "autoContinue").put("enabled", false))
-            command(JSONObject().put("op", "load").put("items", items).put("current", id1).put("repeat", 0))
+            // Start from the one remaining search result with continuous play off.
+            // Clearing the field and backgrounding the activity must keep the next song.
+            waitFor { webResult(scenario, "MusoAndroid.state.autoContinue === false") == "true" }
+            assertEquals("true", webResult(scenario, """
+                (() => {
+                    navigate('library');
+                    const field = document.querySelector('#search-dock input');
+                    field.value = 'Android first';
+                    field.dispatchEvent(new Event('input'));
+                    if (document.querySelectorAll('.track').length !== 1) return false;
+                    document.querySelector(".track[data-track-id='$id1'] .song").click();
+                    field.value = '';
+                    field.dispatchEvent(new Event('input'));
+                    return true;
+                })()
+            """.trimIndent()))
             waitFor { main { controller.isPlaying } }
+            assertFalse(state().getBoolean("autoContinue"))
+            assertEquals(ids.toString(), state().getJSONArray("ids").toString())
             // Stop the Activity's visible lifecycle: the service must own the next track.
             scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
             waitFor { state().optString("current") == id2 && state().optDouble("position") > 0.2 }

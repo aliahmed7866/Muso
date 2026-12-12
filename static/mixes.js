@@ -55,6 +55,40 @@
     }
     return result;
   }
+  // Build the whole queue before starting playback. The native service can then
+  // advance even if Android suspends the WebView while the first song is playing.
+  function afterSearch(library, matches, index, upcoming = [], context = library, shuffle = false) {
+    const seed = matches[index];
+    if (!seed) return [];
+    const available = new Set(library.map(t => t.id));
+    const seen = new Set([seed.id]);
+    const result = [];
+    function append(id) {
+      if (available.has(id) && !seen.has(id) && result.length < 9999) {
+        result.push(id);
+        seen.add(id);
+      }
+    }
+    // Keep the remaining matches together, wrapping once if the last row was tapped.
+    for (let i = 1; i < matches.length; i++) append(matches[(index + i) % matches.length].id);
+    if (shuffle) {
+      for (let i = result.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [result[i], result[j]] = [result[j], result[i]];
+      }
+    }
+    for (const id of upcoming) append(id);
+    // Keep a finite tail. Continuous play remains a separate, explicit setting.
+    function fill(pool) {
+      if (result.length >= 15 || seen.size >= available.size) return;
+      const choices = [seed, ...pool.filter(t => !seen.has(t.id) && available.has(t.id))];
+      for (const t of create(choices, {seedId:seed.id, limit:16 - result.length})) append(t.id);
+    }
+    fill(context);
+    if (context !== library) fill(library);
+    return result;
+  }
+
   const indexed = new WeakMap();
   function matches(track, words) {
     if (!words.length) return true;
@@ -88,7 +122,7 @@
     };
     return songs.sort(orders[rules.order] || orders.newest);
   }
-  const api = {create, smart, matches};
+  const api = {create, smart, matches, afterSearch};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else globalThis.MusoMix = api;
 })();

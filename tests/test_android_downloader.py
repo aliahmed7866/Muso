@@ -43,7 +43,7 @@ class DownloaderTests(unittest.TestCase):
                     self_test.assertEqual(self.options['format'], 'bestaudio[vcodec=none]')
                     (folder / 'source.webm').write_bytes(b'webm audio')
                     return dict(vcodec='none', acodec='opus', ext='webm', title='Peggy',
-                                artist='Ceechynaa', duration=170, abr=121)
+                                artist='Ceechynaa', uploader='Ceechynaa - Topic', duration=170, abr=121)
             self_test = self
             with patch('yt_dlp.YoutubeDL', DL):
                 path, metadata = android_downloader.download(URL, folder)

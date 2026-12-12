@@ -7,9 +7,26 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import recordings
+
 
 class ImportFailure(ValueError):
     pass
+
+
+class RecordingRejected(ImportFailure):
+    def __init__(self, info):
+        title, artist = recordings.song_fields(info)
+        self.query = (title + ' ' + artist)[:160]
+        super().__init__('Skipped this source. It may be a video, an alternate version or an unconfirmed upload. '
+                         'Choose a release or official audio recording instead.')
+
+
+def check_recording(info, provider, versions=()):
+    kind = recordings.classify(info, versions, provider=provider)
+    if not kind:
+        raise RecordingRejected(info)
+    return kind
 
 
 def normalize_link(text):
@@ -56,18 +73,19 @@ def ytdlp(args, timeout=120):
     return result.stdout
 
 
-def search(query):
+def search(query, *, versions=()):
     query = str(query).strip()[:160]
     if not query:
         raise ImportFailure("Enter a song and artist to search.")
-    raw = ytdlp(['--flat-playlist', '--dump-single-json', '--playlist-end', '6', '--', 'ytsearch6:' + query])
+    raw = ytdlp(['--flat-playlist', '--dump-single-json', '--playlist-end', str(recordings.SEARCH_SIZE),
+                 '--', f'ytsearch{recordings.SEARCH_SIZE}:' + recordings.search_query(query)])
     try:
         data = json.loads(raw)
         if not isinstance(data, dict) or not isinstance(data.get('entries', []), list):
             raise ValueError('Unexpected search result')
     except ValueError as exc:
         raise ImportFailure('YouTube returned an unreadable search result. Retry or update the downloader using the README.') from exc
-    return [dict(title=e.get('title') or 'Untitled', artist=e.get('uploader') or e.get('channel') or 'YouTube', duration=e.get('duration') or 0, url='https://www.youtube.com/watch?v=' + e['id']) for e in data.get('entries', []) if e and re.fullmatch(r'[\w-]{11}', e.get('id', ''), re.ASCII)]
+    return recordings.results(data.get('entries', []), query, versions)
 
 
 def spotify_title(url):
@@ -81,12 +99,21 @@ def spotify_title(url):
         raise ImportFailure("Spotify could not identify this song. Search by song and artist in Discover instead.") from exc
 
 
-def download(url, folder):
+def download(url, folder, *, versions=()):
     provider, canonical = normalize_link(url)
     if provider == 'spotify':
         raise ImportFailure("Choose a YouTube match first.")
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
+    if provider == 'youtube':
+        raw = ytdlp(['--no-playlist', '--skip-download', '--dump-single-json', '--', canonical])
+        try:
+            info = json.loads(raw)
+            if not isinstance(info, dict):
+                raise ValueError
+        except ValueError as exc:
+            raise ImportFailure('Could not check this recording. Try a different release.') from exc
+        check_recording(info, provider, versions)
     raw = ytdlp([
         '--no-playlist', '--max-filesize', '500M', '--match-filter', '!is_live & duration <= 3600',
         '-f', 'bestaudio/best', '--no-progress', '--no-simulate',
@@ -96,12 +123,13 @@ def download(url, folder):
     if not records:
         raise ImportFailure("No downloadable audio. Live streams and items over one hour are excluded.")
     info = records[-1]
+    check_recording(info, provider, versions)
     files = [p for p in folder.glob('source.*') if p.suffix.lower() == '.' + str(info.get('ext', '')).lower()]
     if len(files) != 1 or not files[0].stat().st_size:
         raise ImportFailure("The source did not produce a playable audio file.")
     path = preserve_audio(files[0], info)
-    return path, dict(title=info.get('track') or info.get('title') or 'Untitled',
-                      artist=info.get('artist') or info.get('uploader') or 'Unknown artist',
+    title, artist = recordings.song_fields(info)
+    return path, dict(title=title, artist=artist,
                       album=info.get('album') or '', genre=info.get('genre') or '',
                       duration=info.get('duration') or 0, source=provider, source_url=canonical,
                       codec=str(info.get('acodec') or '').split('.')[0],

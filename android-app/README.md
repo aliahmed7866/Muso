@@ -1,6 +1,12 @@
-# Muso Android 11.0.0
+# Muso Android 11.1.0
 
 This APK bundles the existing Muso interface and Flask library logic in the app with Chaquopy. Requests run in process: **no Termux, localhost server, port, shell or separate installation is required**. Native Media3 ExoPlayer and a MediaSessionService own audio playback, the queue, media notification, Bluetooth transport, audio focus, headphones disconnect handling, sleep timers and listening counts. Closing/recreating the screen does not own or stop music.
+
+## What's new in 11.1.0
+
+- **Play from search** now starts a complete offline queue. Tapping a result plays the other matches in order, wrapping once, then keeps upcoming songs and fills short queues with related saved tracks. A single match also works with Play all. The player clears repeat-one for a new search selection and respects sleep timers. Enable **Keep music going** for ongoing playback beyond that queue. At least two saved songs are needed to hear a different one.
+- **Studio recordings only** starts enabled on upgrades too. Online search prioritises distributor releases and official audio. The downloader checks the original title, uploader, release labels, chapters and live status before saving. It skips videos and unconfirmed YouTube uploads. Blocks offer a new search in Imports. Version exceptions are under **Discover → Discovery settings**. Direct SoundCloud links receive title and duration checks but lack YouTube release evidence. Source labels can be incomplete or wrong.
+- **Song options → Find studio version** searches for a replacement for an online download. Check the artist and duration, then approve the recording you want. The existing file stays available through **Undo replacement** until you choose **Keep replacement**. Both files occupy space while you decide. Backups contain the active version only. Track IDs, edits, likes, history and playlist positions stay in place. Local imports and existing downloads are left alone unless you choose to replace a download.
 
 ## What's new in 11.0.0
 

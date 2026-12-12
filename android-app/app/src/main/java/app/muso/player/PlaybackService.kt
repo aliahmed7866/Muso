@@ -203,14 +203,21 @@ class PlaybackService : MediaSessionService() {
                 setRepeat(request.optInt("repeat"))
             }
             "prune" -> {
-                val available = parseItems(request.getJSONArray("items")).map { it.mediaId }.toSet()
+                val available = parseItems(request.getJSONArray("items")).associateBy { it.mediaId }
                 val checked = request.optJSONArray("ids")?.let { values -> (0 until values.length()).map { values.getString(it) }.toSet() }
                     ?: (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }.toSet()
                 // Remove from the end so indexes remain stable. Media3 keeps the
                 // current position, or advances naturally if that song was deleted.
                 for (index in player.mediaItemCount - 1 downTo 0) {
-                    val id = player.getMediaItemAt(index).mediaId
-                    if (id in checked && id !in available) player.removeMediaItem(index)
+                    val item = player.getMediaItemAt(index)
+                    if (item.mediaId !in checked) continue
+                    val fresh = available[item.mediaId]
+                    if (fresh == null) {
+                        player.removeMediaItem(index)
+                    } else if (fresh.localConfiguration?.uri != item.localConfiguration?.uri) {
+                        // An approved replacement keeps its track ID and changes only the audio file.
+                        player.replaceMediaItem(index, fresh)
+                    }
                 }
             }
             "play" -> {

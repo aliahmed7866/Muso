@@ -44,3 +44,13 @@ assert.deepEqual(choose({listening:'recent',source:'online'}),['C']);
 assert.deepEqual(choose({order:'popular'}),['C','B','A']);
 assert.deepEqual(library.map(t=>t.id),['A','B','C']);
 console.log('PASS: timed mixes, seeded limits and smart playlist intersections');
+
+const {afterSearch} = require('../static/mixes.js');
+assert.deepEqual(afterSearch(pool, pool.slice(0,3), 2, ['related','same','deleted','other']), ['seed','related','same']);
+assert.deepEqual(afterSearch(pool, [pool[0]], 0, ['same','same'], pool.slice(0,2)), ['same','related','other']);
+assert.deepEqual(afterSearch([pool[0]], [pool[0]], 0), []);
+const huge = Array.from({length:12004}, (_,i) => song(String(i)));
+assert.equal(afterSearch(huge, huge, huge.length-1).length, 9999);
+assert.equal(afterSearch(huge, [huge[0]], 0).length, 15);
+assert.equal(JSON.stringify(pool),original);
+console.log('PASS: last search hit, queued priority, offline fallback, no self-repeat, large-library cap');

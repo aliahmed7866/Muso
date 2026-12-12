@@ -258,9 +258,19 @@ async function refresh({prune = true} = {}) {
   const revision = ++refreshSequence;
   const result = await api('library');
   if (revision !== refreshSequence || !window.document) return;
+  const oldUrl = trackById(current)?.source_url;
   ({tracks, playlists, smart: smartLists = [], last_play: lastPlay = 0, discovery: daily} = result);
   if (native && prune) await native.command('prune');
   if (revision !== refreshSequence) return;
+  if (!native && oldUrl && trackById(current) && oldUrl !== trackById(current).source_url) {
+    const playing = !audio.paused;
+    cancelTransition();
+    audio.src = '/api/tracks/' + current + '/audio';
+    resumeAt = null;
+    lastAudioTime = playedSeconds = 0;
+    counted = false;
+    if (playing) resumePlayback().catch(() => toast('Tap play to start the new recording.'));
+  }
   if (!native && current && !trackById(current)) {
     cancelTransition();
     current = '';
@@ -706,6 +716,14 @@ async function discoverySettings() {
   edit.append(animeLabel, node('small', 'Skips Anime and Anisong labels. Unlabelled tracks may slip through. Saved music and manual search stay available.', 'muted'));
   select('mode', 'Discovery direction', Object.entries(discoveryModes),
     'Balanced mixes familiar and new artists. Familiar uses saved artists; New artists excludes them.');
+  const studioLabel = node('label', undefined, 'discovery-check');
+  const studio = node('input');
+  studio.type = 'checkbox';
+  studio.checked = original.studio_only !== false;
+  studio.setAttribute('aria-label', 'Studio recordings only');
+  fields.studio_only = studio;
+  studioLabel.append(studio, node('span', 'Studio recordings only'));
+  edit.append(studioLabel, node('small', 'Search, imports and discovery favour release audio and skip music videos. Turn this off to allow specific versions below. Labels can be inaccurate.', 'muted'));
   const advanced = node('details', undefined, 'discovery-advanced');
   const advancedBody = node('div', undefined, 'stack');
   advanced.append(node('summary', 'More discovery controls'), advancedBody);
@@ -723,7 +741,15 @@ async function discoverySettings() {
     input.type = 'checkbox'; input.checked = original[name]; input.setAttribute('aria-label', title);
     fields[name] = input; label.append(input, node('span', title)); versions.append(label);
   }
-  versions.append(node('small', 'Filters use source titles and duration. Unlabelled versions may slip through. Standard tracks are 30 seconds–9 minutes.', 'muted'));
+  const updateVersions = () => {
+    for (const field of [fields.allow_live, fields.allow_remixes, fields.allow_covers]) {
+      field.disabled = studio.checked;
+      field.closest('label').hidden = studio.checked;
+    }
+  };
+  studio.onchange = updateVersions;
+  updateVersions();
+  versions.append(node('small', 'Discovery normally looks for songs from 30 seconds to 9 minutes. Music videos are always excluded.', 'muted'));
   advancedBody.append(versions);
   const note = node('p', 'Saving changes stops any current manual batch. Already saved music stays in your library.', 'muted');
   const save = node('button', 'Save discovery settings', 'primary'); save.type = 'submit';
@@ -865,7 +891,8 @@ function renderView() {
       const request = daily.manual;
       const fromSong = daily.seed && ['queued', 'running'].includes(request?.status);
       direction.textContent = `${discoveryModes[config.mode] || 'Balanced'} · Up to ${daily.batch_size || 5} per batch`
-        + (fromSong ? ' · Song-based discovery' : config.focus ? ` · ${config.focus}` : '') + (config.exclude_anime ? ' · Anime excluded' : '');
+        + (fromSong ? ' · Song-based discovery' : config.focus ? ` · ${config.focus}` : '') + (config.exclude_anime ? ' · Anime excluded' : '')
+        + (config.studio_only !== false ? ' · Studio only' : '');
       const unheardCount = tracks.filter(track => track.discovered_on && !track.plays).length;
       unheard.hidden = !unheardCount;
       unheard.textContent = `Play unheard finds · ${unheardCount}`;
@@ -1038,6 +1065,7 @@ function renderView() {
   };
   const playAll = button('Play all', () => {
     if (!shown.length) return;
+    if (filter.trim() && shown.length === 1) return playSearch(shown, 0, collection);
     playMix(shown);
   }, 'primary');
   playAll.prepend(icon('play'));
@@ -1048,6 +1076,7 @@ function renderView() {
       const j = Math.floor(Math.random() * (i + 1));
       [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
     }
+    if (filter.trim() && shown.length === 1) return playSearch(shown, 0, collection);
     playMix(shuffled);
   });
   const selectSongs = button(selecting ? 'Done selecting' : 'Select songs', () => {
@@ -1087,11 +1116,15 @@ function renderView() {
     more.textContent = `Show ${Math.min(150, shown.length - visible)} more songs`;
   }
   function appendRows(from, to) {
+    // Button callbacks run in a microtask. Capture this render's ordering even
+    // if Clear or a library refresh immediately replaces the search results.
+    const displayed = shown, fromSearch = filter.trim() || groupFilter;
     const fragment = document.createDocumentFragment();
     for (let index = from; index < to; index++) {
       const track = shown[index], item = row(track, () => {
         if (selecting) item.querySelector('input').click();
-        else start(shown, index);
+        else if (fromSearch) playSearch(displayed, index, collection);
+        else start(displayed, index);
       });
       if (selecting) {
         item.classList.add('selectable');
@@ -1259,6 +1292,41 @@ function row(track, play) {
   return item;
 }
 
+function findStudio(track) {
+  if (!track) return toast('This song is no longer saved');
+  const artist = track.artist.replace(/\s*(?:- Topic|VEVO)$/i, '').trim();
+  const title = track.title.replace(/\s*[\[(](?=[^)\]]*(?:official|video|lyrics?|visuali[sz]er|remix|live|cover|slowed|sped up))[^)\]]*[\])]/gi, '')
+    .replace(/\s*(?:official (?:music )?(?:video|audio)|music video|lyrics?)\s*$/i, '').trim();
+  const query = (title.toLowerCase().includes(artist.toLowerCase()) ? title : title + ' ' + artist).slice(0,160);
+  const results = node('div', undefined, 'studio-results');
+  const request = {replacement:track};
+  const field = form('Find studio audio', 'Song and artist', 'Search', value => searchInto(value, results, request), query);
+  field.querySelector('input').maxLength = 160;
+  const summary = node('div', undefined, 'current-recording');
+  summary.append(node('small', 'Current recording'), node('strong', track.title),
+    node('span', track.artist + (track.duration ? ' · ' + time(track.duration) : '')));
+  if (modal('Find studio version', summary, node('p', 'Check the artist and duration. Your likes, plays, edits and playlists stay with this song. You can undo the swap.', 'muted'),
+      field, results) && query.trim()) searchInto(query, results, request);
+}
+
+async function replaceRecording(track, result) {
+  if (!confirm('Replace the audio for “' + track.title + '” with “' + result.title + '” by ' + result.artist + '? You can undo this in Song options.')) return;
+  await api('import', 'POST', {url:result.url, title:track.title, replace_id:track.id, current_url:track.source_url});
+  dialog.close();
+  toast('Checking the new recording · See Imports for progress');
+  await poll();
+}
+
+async function resolveRecording(track, choice) {
+  const undo = choice === 'undo';
+  if (!confirm(undo ? 'Restore the previous audio and remove the replacement?' : 'Keep this recording and remove the previous audio from your phone?')) return;
+  await api('tracks/' + track.id + '/recording', 'POST', {choice, current_url:track.source_url});
+  dialog.close();
+  await refresh();
+  await poll();
+  toast(undo ? 'Previous recording restored' : 'Replacement kept');
+}
+
 function trackMenu(track) {
   const options = node('div', undefined, 'stack track-options');
   const credit = node('div', undefined, 'track-credit');
@@ -1301,6 +1369,13 @@ function trackMenu(track) {
   }
   if (browse.children.length) options.append(browse);
   options.append(button('Instant mix from this song', () => instantMix(track.id)));
+  if (track.can_undo_audio) {
+    options.append(node('small', 'Both recordings are on this device. Keep one to free up space.', 'muted'),
+      button('Undo replacement', () => resolveRecording(track, 'undo')),
+      button('Keep replacement', () => resolveRecording(track, 'keep')));
+  } else if (['youtube','soundcloud'].includes(track.source)) {
+    options.append(button('Find studio version', () => findStudio(track)));
+  }
   options.append(button(`Discover from this song · up to ${daily?.batch_size || 5}`, async () => {
     daily = await api('discovery/run', 'POST', {seed_id: track.id});
     lastSearch = null;
@@ -1856,7 +1931,7 @@ function resultStatus(action, url) {
   action.classList.toggle('primary', !ready && !pending && !failed);
   action.disabled = false;
   action.onclick = async () => {
-    if (ready) return playTrack(ready.id);
+    if (ready) return playSearch([ready]);
     if (pending || failed) return navigate('imports');
     action.disabled = true;
     action.dataset.sending = 'true';
@@ -1880,7 +1955,8 @@ function updateResultActions() {
 
 function candidates(results, job, review = false) {
   const list = node('div', undefined, 'stack');
-  if (!results.length) list.append(node('p', review ? 'No new matches. Try another style or a broader discovery direction.' : 'No versions found. Try searching with the song and artist.'));
+  if (!results.length) list.append(node('p', review ? 'No new matches. Try another style or a broader discovery direction.' : 'No suitable audio found. Try the song title and artist, without video or lyrics.'));
+  const replacement = job?.replacement;
   for (const result of results) {
     const card = node('div', undefined, 'card recording');
     const link = node('a', 'Check on YouTube');
@@ -1888,7 +1964,11 @@ function candidates(results, job, review = false) {
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     const actions = node('div', undefined, 'actions');
-    if (job) actions.append(button('Use this recording', () => importLink(result.url, job, result.title), 'primary'));
+    if (replacement) {
+      const saved = tracks.find(t => t.source_url === result.url);
+      if (saved) actions.append(node('small', saved.id === replacement.id ? 'Current recording' : 'Already saved', 'muted'));
+      else actions.append(button('Replace recording', () => replaceRecording(replacement, result), 'primary'));
+    } else if (job) actions.append(button('Use this recording', () => importLink(result.url, job, result.title), 'primary'));
     else {
       const action = button('', () => {});
       action.dataset.recording = result.url;
@@ -1897,6 +1977,7 @@ function candidates(results, job, review = false) {
       actions.append(action);
     }
     actions.append(link);
+    if (result.kind) card.append(node('small', result.kind, 'recording-kind'));
     card.append(node('strong', result.title), node('p', result.artist + (result.duration ? ' · ' + time(result.duration) : ''), 'muted'));
     if (result.reason) card.append(node('small', result.reason, 'match-reason'));
     card.append(actions);
@@ -1922,7 +2003,7 @@ async function searchInto(query, results, job) {
   results.setAttribute('aria-live', 'polite');
   results.setAttribute('aria-busy', 'true');
   try {
-    const task = await api('search/tasks', 'POST', review ? {review:true} : {query});
+    const task = await api('search/tasks', 'POST', review ? {review:true} : job?.replacement ? {query,studio_only:true} : {query});
     const deadline = Date.now() + 180000;
     while (results.isConnected && results.searchRequest === request) {
       const data = await api('search/tasks/' + task.id);
@@ -1973,9 +2054,15 @@ function renderJobs() {
     card.append(node('small', job.provider.toUpperCase() + ' · ' + state), node('p', job.title || job.url), node('small', job.message));
     const actions = node('div', undefined, 'actions');
     if (job.status === 'needs_match') actions.append(button('Choose recording', () => matchDialog(job), 'primary'));
-    if (job.status === 'failed') actions.append(button('Choose another recording', () => matchDialog(job), 'primary'),
+    if (job.status === 'failed' && job.replace_id) {
+      const target = trackById(job.replace_id);
+      if (target) actions.append(button('Find another version', () => target.can_undo_audio ? trackMenu(target) : findStudio(target), 'primary'));
+    } else if (job.status === 'failed') actions.append(button('Choose another recording', () => matchDialog(job), 'primary'),
       button('Retry', async () => { await api('jobs/' + job.id + '/retry','POST'); await poll(); }));
-    if (job.status === 'done' && trackById(job.track_id)) actions.append(button('Play', () => playTrack(job.track_id)));
+    if (job.status === 'done' && trackById(job.track_id)) actions.append(button('Play', () => playSearch([trackById(job.track_id)])));
+    if (job.replace_id && job.status === 'done' && trackById(job.track_id)?.can_undo_audio) {
+      actions.append(button('Keep or undo', () => trackMenu(trackById(job.track_id))));
+    }
     if (job.status !== 'working') actions.append(button(job.status === 'queued' ? 'Cancel import' : 'Dismiss', async () => { await api('jobs/' + job.id,'DELETE'); await poll(); }));
     card.append(actions);
     return card;
@@ -1990,10 +2077,16 @@ async function poll() {
     const {jobs: nextJobs, last_play: latest = 0} = await api('jobs');
     if (!window.document) return;
     const changed = JSON.stringify(nextJobs) !== JSON.stringify(jobs);
+    const repaired = changed && nextJobs.some(job => job.replace_id && job.status === 'done'
+      && (job.selected_url || job.url) !== trackById(job.replace_id)?.source_url
+      && !jobs.some(old => old.id === job.id && old.status === 'done'));
     jobs = nextJobs;
     if (view === 'discover' && changed) updateResultActions();
     const newTrack = jobs.some(job => job.status === 'done' && job.track_id && !trackById(job.track_id));
-    if (newTrack && changed) await refresh({prune:false});
+    if (repaired) {
+      await refresh();
+      toast('Recording replaced · Keep or undo in Song options');
+    } else if (newTrack && changed) await refresh({prune:false});
     else if (latest > lastPlay && !selecting && !dialog.open && !searchDock.contains(document.activeElement)) {
       // Native playback also counts songs with the screen off. Only fetch
       // fresh library metadata when a listening event has actually arrived.
@@ -2010,6 +2103,21 @@ async function poll() {
       ? `Adding music · ${phoneImport.completed || 0}/${phoneImport.total || 0}`
       : pending ? pending + ' pending · Imports' : '● On this device';
   } finally { importing = false; }
+}
+
+function playSearch(matches, index = 0, context = tracks) {
+  const song = matches[index];
+  if (!song || !trackById(song.id)) return toast('That song is no longer in your library');
+  queue = MusoMix.afterSearch(tracks, matches, index, queue, context, shuffle);
+  history = [];
+  if (repeat === 2) {
+    repeat = 0;
+    updatePlaybackModes();
+  }
+  playTrack(song.id, false);
+  if (sleepAfterSong) toast('Sleep timer · Stops after this song');
+  else if (queue.length) toast('Up next · ' + trackById(queue[0]).title);
+  else toast('Save another song to keep listening after this one');
 }
 
 function start(collection, index) {

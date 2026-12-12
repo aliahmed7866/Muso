@@ -22,6 +22,7 @@ from werkzeug.exceptions import HTTPException
 import mutagen
 import importer
 import discovery
+import recordings
 from backup import smart_rules
 
 SCHEMA = '''
@@ -43,6 +44,14 @@ CREATE TABLE IF NOT EXISTS jobs (
  id TEXT PRIMARY KEY, url TEXT NOT NULL, provider TEXT NOT NULL, status TEXT NOT NULL,
  title TEXT NOT NULL DEFAULT '', message TEXT NOT NULL DEFAULT '', candidates TEXT NOT NULL DEFAULT '[]',
  selected_url TEXT, track_id TEXT, created REAL NOT NULL, updated REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS replacements (
+ job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+ track_id TEXT NOT NULL, expected_filename TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS replacements_track ON replacements(track_id);
+CREATE TABLE IF NOT EXISTS prior_audio (
+ track_id TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+ filename TEXT NOT NULL, source TEXT NOT NULL, source_url TEXT, fingerprint TEXT UNIQUE,
+ duration REAL NOT NULL, codec TEXT NOT NULL, bitrate INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, created);
 CREATE INDEX IF NOT EXISTS jobs_source ON jobs(url,status);
 CREATE INDEX IF NOT EXISTS jobs_selected_source ON jobs(selected_url,status);
@@ -172,6 +181,66 @@ class Store:
                        (track_id, track['title'], 'Already in your library' if already_saved else
                         'Ready to play offline', time.time(), job['id']))
 
+    @staticmethod
+    def replacement_target(db, job_id):
+        target = db.execute("SELECT * FROM replacements WHERE job_id=?", (job_id,)).fetchone()
+        if not target:
+            return None
+        row = db.execute("SELECT * FROM tracks WHERE id=? AND filename=?",
+                         (target['track_id'], target['expected_filename'])).fetchone()
+        if not row or row['source'] not in ('youtube', 'soundcloud'):
+            raise importer.ImportFailure('This song changed or was removed. Start again from Song options.')
+        if db.execute('SELECT 1 FROM prior_audio WHERE track_id=?', (row['id'],)).fetchone():
+            raise importer.ImportFailure('Keep or undo the last replacement first.')
+        return row
+
+    def replace_audio(self, job, path, metadata):
+        # The new file gets its own name. A failed download, move or transaction
+        # can never overwrite the playing file or invalidate a playlist entry.
+        url = job['selected_url'] or job['url']
+        if (metadata.get('source_url') != url or metadata.get('source') != 'youtube'
+                or not path.is_file() or not path.stat().st_size or not 0 < metadata.get('duration', 0) <= 3600):
+            raise importer.ImportFailure('Could not verify the new recording. Your current audio is unchanged.')
+        try:
+            audio = mutagen.File(path)
+            if audio is None or not audio.info or audio.info.length <= 0:
+                raise ValueError
+        except (mutagen.MutagenError, ValueError, AttributeError, OSError) as exc:
+            # Mutagen cannot read WebM/Opus. Check its container header separately.
+            with path.open('rb') as stream:
+                header = stream.read(4096)
+            if not (path.suffix.lower() == '.webm' and header.startswith(b'\x1aE\xdf\xa3')
+                    and b'webm' in header and (b'A_OPUS' in header or b'A_VORBIS' in header)
+                    and path.stat().st_size > 4096):
+                raise importer.ImportFailure('Could not read the new audio. Your current recording is unchanged.') from exc
+        with path.open('rb') as stream:
+            fingerprint = hashlib.file_digest(stream, 'sha256').hexdigest()
+        target = self.media / (uuid.uuid4().hex + path.suffix.lower())
+        try:
+            with self.db() as db:
+                db.execute('BEGIN IMMEDIATE')
+                track = self.replacement_target(db, job['id'])
+                if not track or self.saved_source(db, url) or db.execute(
+                        'SELECT 1 FROM tracks WHERE fingerprint=? UNION ALL SELECT 1 FROM prior_audio WHERE fingerprint=?',
+                        (fingerprint, fingerprint)).fetchone():
+                    raise importer.ImportFailure('That recording is already saved. Choose a different release.')
+                if not (self.media / track['filename']).is_file():
+                    raise importer.ImportFailure('The previous recording is missing. Import the new song separately.')
+                shutil.move(str(path), target)
+                db.execute("""INSERT INTO prior_audio SELECT id,filename,source,source_url,fingerprint,duration,codec,bitrate
+                              FROM tracks WHERE id=?""", (track['id'],))
+                db.execute("""UPDATE tracks SET filename=?,source='youtube',source_url=?,fingerprint=?,duration=?,
+                              codec=?,bitrate=? WHERE id=?""",
+                           (target.name, url, fingerprint, metadata['duration'], str(metadata.get('codec') or '')[:50],
+                            int(metadata.get('bitrate') or 0), track['id']))
+                self.remember_sources(db, track['id'], track['source_url'], url)
+                db.execute("""UPDATE jobs SET status='done',track_id=?,title=?,message=?,updated=? WHERE id=?""",
+                           (track['id'], track['title'], 'Recording replaced. Listen, then keep or undo in Song options.',
+                            time.time(), job['id']))
+        except Exception:
+            target.unlink(missing_ok=True)
+            raise
+
     def add_track(self, path, metadata, discovery_day=None, manual=False, *, result=None,
                   discovery_context=None, discovery_reason=''):
         path = Path(path)
@@ -191,6 +260,8 @@ class Store:
             existing = self.saved_source(db, source_url) if source_url else None
             if not existing:
                 existing = db.execute('SELECT id FROM tracks WHERE fingerprint=?', (fingerprint,)).fetchone()
+            if not existing:
+                existing = db.execute('SELECT track_id AS id FROM prior_audio WHERE fingerprint=?', (fingerprint,)).fetchone()
             if not existing:
                 existing = discovery.same_recording(db, metadata)
             if existing:
@@ -234,7 +305,11 @@ class Store:
         folder = self.temp / job['id']
         try:
             with self.db() as db:
+                replacement = self.replacement_target(db, job['id'])
+                options = {} if replacement else recordings.options(discovery.settings(db))
                 existing = self.saved_source(db, job['selected_url'] or job['url'])
+            if existing and replacement:
+                raise importer.ImportFailure('That version is already saved. Select another release.')
             if existing:
                 self.finish_import(job, existing['id'], already_saved=True)
                 return True
@@ -242,19 +317,24 @@ class Store:
                 title = importer.spotify_title(job['url'])
                 self.update_job(job['id'], title=title, message='Finding versions on YouTube…')
                 try:
-                    matches = importer.search(title + ' audio')
+                    matches = importer.search(title, **options)
                     message = 'Choose the right recording, or refine the search.'
                 except importer.ImportFailure:
                     matches = []
                     message = 'Automatic search failed. Search again or paste a YouTube match.'
                 self.update_job(job['id'], status='needs_match', candidates=json.dumps(matches), message=message)
             else:
-                self.update_job(job['id'], message='Saving audio to your phone…')
+                self.update_job(job['id'], message='Checking the recording and saving audio…')
                 shutil.rmtree(folder, ignore_errors=True)
-                path, metadata = importer.download(job['selected_url'] or job['url'], folder)
+                path, metadata = importer.download(job['selected_url'] or job['url'], folder, **options)
+                if replacement:
+                    self.replace_audio(job, path, metadata)
+                    return True
                 result = {}
                 track_id = self.add_track(path, metadata, result=result)
                 self.finish_import(job, track_id, already_saved=result.get('duplicate', False))
+        except importer.RecordingRejected as exc:
+            self.update_job(job['id'], status='failed', title=exc.query, message=str(exc))
         except Exception as exc:
             self.update_job(job['id'], status='failed', message=str(exc)[:700])
         finally:
@@ -437,6 +517,11 @@ def create_app(data_dir=None):
                 LEFT JOIN discovery_explanations AS e ON e.track_id=t.id
                 ORDER BY t.created DESC,t.rowid ASC
             """)]
+            pending_audio = {row[0] for row in db.execute('SELECT track_id FROM prior_audio')}
+            if pending_audio:
+                for track in tracks:
+                    if track['id'] in pending_audio:
+                        track['can_undo_audio'] = True
             last_play = db.execute('SELECT MAX(id) FROM listening_events').fetchone()[0] or 0
             playlists = [dict(r) for r in db.execute('SELECT * FROM playlists ORDER BY created')]
             members = {playlist['id']: [] for playlist in playlists}
@@ -695,15 +780,48 @@ def create_app(data_dir=None):
             """, bounds)]
         return jsonify(**totals, month=month, top_tracks=top_tracks, top_artists=top_artists)
 
+    @app.post('/api/tracks/<track_id>/recording')
+    def resolve_recording(track_id):
+        data = body()
+        choice = data.get('choice')
+        if choice not in ('keep', 'undo'):
+            abort(400, 'Choose whether to keep or undo the replacement.')
+        with store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            track = track_exists(db, track_id)
+            prior = db.execute('SELECT * FROM prior_audio WHERE track_id=?', (track_id,)).fetchone()
+            if not prior or track['source_url'] != data.get('current_url'):
+                abort(409, 'This replacement is no longer pending. Refresh your library.')
+            discarded = prior if choice == 'keep' else track
+            retained = track if choice == 'keep' else prior
+            if not (store.media / retained['filename']).is_file():
+                abort(409, 'The selected file is missing. Neither version was removed.')
+            if choice == 'undo':
+                db.execute("""UPDATE tracks SET filename=?,source=?,source_url=?,fingerprint=?,duration=?,codec=?,bitrate=?
+                              WHERE id=?""", (*[prior[key] for key in ('filename','source','source_url','fingerprint',
+                                                                     'duration','codec','bitrate')], track_id))
+                db.execute('DELETE FROM track_sources WHERE track_id=? AND url=?', (track_id, track['source_url']))
+                db.execute("""DELETE FROM jobs WHERE track_id=? AND status='done' AND (url=? OR selected_url=?)""",
+                           (track_id, track['source_url'], track['source_url']))
+            else:
+                db.execute("""UPDATE jobs SET message='Replacement kept' WHERE track_id=? AND url=? AND status='done'""",
+                           (track_id, track['source_url']))
+            db.execute('DELETE FROM prior_audio WHERE track_id=?', (track_id,))
+        (store.media / discarded['filename']).unlink(missing_ok=True)
+        return jsonify(ok=True)
+
     @app.delete('/api/tracks/<track_id>')
     def delete_track(track_id):
         with store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             row = track_exists(db, track_id)
+            prior = db.execute('SELECT filename FROM prior_audio WHERE track_id=?', (track_id,)).fetchone()
             db.execute('DELETE FROM tracks WHERE id=?', (track_id,))
             if db.execute("SELECT 1 FROM preferences WHERE key='discovery_seed' AND value=?", (track_id,)).fetchone():
                 store.stop_discovery(db, 'The starting song was removed. Start another discovery batch.')
         (store.media / row['filename']).unlink(missing_ok=True)
+        if prior:
+            (store.media / prior['filename']).unlink(missing_ok=True)
         return jsonify(ok=True)
 
     @app.post('/api/upload')
@@ -768,7 +886,9 @@ def create_app(data_dir=None):
     @app.get('/api/jobs')
     def jobs():
         with store.db() as db:
-            rows = [dict(r) for r in db.execute("SELECT * FROM jobs WHERE status != 'done' OR created > ? ORDER BY status='done', created DESC LIMIT 100", (time.time() - 7 * 86400,))]
+            rows = [dict(r) for r in db.execute("""SELECT j.*,r.track_id AS replace_id FROM jobs j
+                      LEFT JOIN replacements r ON r.job_id=j.id WHERE status != 'done' OR created > ?
+                      ORDER BY status='done', created DESC LIMIT 100""", (time.time() - 7 * 86400,))]
             last_play = db.execute('SELECT MAX(id) FROM listening_events').fetchone()[0] or 0
         for row in rows:
             row['candidates'] = json.loads(row['candidates'])
@@ -779,9 +899,22 @@ def create_app(data_dir=None):
         data = body()
         provider, url = importer.normalize_link(text_field(data, 'url', 2000))
         title = text_field(data, 'title') if data.get('title') else ''
+        replace_id = text_field(data, 'replace_id') if 'replace_id' in data else None
         with store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             track = store.saved_source(db, url)
+            if replace_id:
+                original = track_exists(db, replace_id)
+                if (provider != 'youtube' or original['source'] not in ('youtube', 'soundcloud')
+                        or original['source_url'] != data.get('current_url')):
+                    abort(409, 'Only a current online download can be replaced. Refresh your library.')
+                if track:
+                    abort(409, 'That recording is already saved. Choose a different release.')
+                if db.execute('SELECT 1 FROM prior_audio WHERE track_id=?', (replace_id,)).fetchone():
+                    abort(409, 'Keep or undo the previous replacement first.')
+                if db.execute("""SELECT 1 FROM replacements r JOIN jobs j ON j.id=r.job_id
+                                 WHERE r.track_id=? AND j.status IN ('queued','working')""", (replace_id,)).fetchone():
+                    abort(409, 'A replacement is already in progress. Check Imports.')
             if track:
                 return jsonify(track_id=track['id'], message='Already in your library'), 200
             existing = db.execute("""
@@ -789,10 +922,14 @@ def create_app(data_dir=None):
                 AND status IN ('queued','working','needs_match') ORDER BY created LIMIT 1
             """, (url, url)).fetchone()
             if existing:
+                if replace_id:
+                    abort(409, 'This recording is already being imported.')
                 return jsonify(id=existing['id'], message='This import is already queued or in progress'), 200
             job_id = uuid.uuid4().hex
             db.execute('INSERT INTO jobs (id,url,provider,status,title,created,updated) VALUES (?,?,?,?,?,?,?)',
                        (job_id, url, provider, 'queued', title, time.time(), time.time()))
+            if replace_id:
+                db.execute('INSERT INTO replacements VALUES (?,?,?)', (job_id, replace_id, original['filename']))
         return jsonify(id=job_id), 202
 
     def assert_no_pending(db, job_id, url):
@@ -805,6 +942,8 @@ def create_app(data_dir=None):
         with store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             job = db.execute("SELECT * FROM jobs WHERE id=? AND status='failed'", (job_id,)).fetchone()
+            if job and store.replacement_target(db, job_id):
+                abort(409, 'Please start a new replacement from Song options.')
             if job:
                 assert_no_pending(db, job_id, job['selected_url'] or job['url'])
             result = db.execute("UPDATE jobs SET status='queued',message='',updated=? WHERE id=? AND status='failed'", (time.time(), job_id))
@@ -823,6 +962,8 @@ def create_app(data_dir=None):
             job = db.execute("SELECT * FROM jobs WHERE id=? AND status IN ('needs_match','failed')", (job_id,)).fetchone()
             if not job:
                 abort(409, 'This import is not waiting for a match.')
+            if store.replacement_target(db, job_id):
+                abort(409, 'Please choose a new replacement from Song options.')
             assert_no_pending(db, job_id, url)
             # Only Spotify is a reference to a different recording. Replacing
             # a failed direct URL must not make that URL an alias of the new one.
@@ -853,9 +994,14 @@ def create_app(data_dir=None):
     search_tasks = {}
     search_tasks_lock = threading.Lock()
 
-    def search_task(task_id, query):
+    def search_task(task_id, query, strict):
         try:
-            entries = discovery.run(store, date.today().isoformat(), review=True) if query is None else importer.search(query)
+            if query is None:
+                entries = discovery.run(store, date.today().isoformat(), review=True)
+            else:
+                with store.db() as db:
+                    options = {} if strict else recordings.options(discovery.settings(db))
+                entries = importer.search(query, **options)
             result = dict(status='done', results=entries)
         except importer.ImportFailure as exc:
             result = dict(status='failed', error=str(exc)[:700])
@@ -872,24 +1018,25 @@ def create_app(data_dir=None):
     def start_search_task():
         data = body()
         query = None if data.get('review') is True else text_field(data, 'query', 160)
+        strict = data.get('studio_only') is True
         with search_tasks_lock:
             now = time.monotonic()
             for task_id, task in list(search_tasks.items()):
                 if task['status'] != 'running' and now - task['updated'] > 900:
                     del search_tasks[task_id]
             for task_id, task in search_tasks.items():
-                if task['query'] == query and task['status'] == 'running':
+                if task['query'] == query and task['strict'] == strict and task['status'] == 'running':
                     return jsonify(id=task_id, status='running'), 202
             if not search_lock.acquire(blocking=False):
                 abort(429, 'Another search is running. Wait for it to finish, then retry.')
             task_id = uuid.uuid4().hex
-            search_tasks[task_id] = dict(query=query, status='running', updated=now)
+            search_tasks[task_id] = dict(query=query, strict=strict, status='running', updated=now)
             # Retain only a small number of results on phones with limited memory.
             while len(search_tasks) > 16:
                 oldest = next(key for key, value in search_tasks.items() if value['status'] != 'running')
                 del search_tasks[oldest]
             try:
-                threading.Thread(target=search_task, args=(task_id, query), daemon=True).start()
+                threading.Thread(target=search_task, args=(task_id, query, strict), daemon=True).start()
             except Exception:
                 del search_tasks[task_id]
                 search_lock.release()
@@ -902,7 +1049,7 @@ def create_app(data_dir=None):
             task = search_tasks.get(task_id)
             if task is None:
                 abort(404, 'This search expired or Muso restarted. Search again.')
-            return jsonify({key: value for key, value in task.items() if key not in ('query', 'updated')})
+            return jsonify({key: value for key, value in task.items() if key not in ('query', 'updated', 'strict')})
 
     @app.post('/api/search')
     def search():
@@ -910,7 +1057,9 @@ def create_app(data_dir=None):
         if not search_lock.acquire(blocking=False):
             abort(429, 'A search is already running. Please wait.')
         try:
-            return jsonify(results=importer.search(query))
+            with store.db() as db:
+                options = recordings.options(discovery.settings(db))
+            return jsonify(results=importer.search(query, **options))
         finally:
             search_lock.release()
 
