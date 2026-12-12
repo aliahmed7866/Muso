@@ -79,7 +79,7 @@ TOP_GENRES = ('Bedroom Pop', 'Art Pop', 'Desi Pop', 'Soft Rock')
 DEFAULT_SETTINGS = {
     'mode': 'balanced', 'seeds': 'library', 'focus': ', '.join(TOP_GENRES), 'batch_size': 5, 'daily_limit': 5,
     'studio_only': True, 'allow_live': False, 'allow_remixes': False, 'allow_covers': False, 'long_tracks': False,
-    'exclude_anime': True,
+    'exclude_anime': True, 'profile_mode': 'blend', 'profile_focus': 'auto', 'profile_guide': True,
 }
 
 
@@ -109,9 +109,15 @@ def validate_settings(update, current=None):
         if name in ('batch_size', 'daily_limit'):
             if type(value) is not int or not 1 <= value <= 10:
                 raise ValueError('Song limits must be whole numbers from 1 to 10.')
-        elif name in ('studio_only', 'allow_live', 'allow_remixes', 'allow_covers', 'long_tracks', 'exclude_anime'):
+        elif name in ('studio_only', 'allow_live', 'allow_remixes', 'allow_covers', 'long_tracks', 'exclude_anime', 'profile_guide'):
             if type(value) is not bool:
                 raise ValueError('Version choices must be true or false.')
+        elif name == 'profile_mode':
+            if value not in ('off', 'blend', 'strong'):
+                raise ValueError('Choose a valid profile setting.')
+        elif name == 'profile_focus':
+            if not isinstance(value, str) or not re.fullmatch('[a-z]{1,16}', value):
+                raise ValueError('Choose a valid style.')
         elif name == 'mode':
             if value not in ('familiar', 'balanced', 'adventurous'):
                 raise ValueError('Choose familiar, balanced or adventurous discovery.')
@@ -130,6 +136,10 @@ def validate_settings(update, current=None):
             if len(value) > 150:
                 raise ValueError('Keep style guidance within 150 characters, including separators.')
         result[name] = value
+    if 'focus' in update and 'profile_guide' not in update and (
+            current is None or result['focus'] != current['focus']):
+        # Preserve custom guidance on upgrade, including an intentional clear.
+        result['profile_guide'] = result['focus'] == DEFAULT_SETTINGS['focus']
     return result
 
 
@@ -185,23 +195,35 @@ def seeds_for(db, config=None):
             and allowed_style(row, config)]
 
 
-def discovery_queries(seeds, blocked_artists, rng, config=None, *, from_song=False):
+def discovery_queries(seeds, blocked_artists, rng, config=None, *, from_song=False, sound=None):
     config = config or DEFAULT_SETTINGS
+    if from_song or config.get('profile_mode') == 'off':
+        sound = None
+    def affinity(seed):
+        return sound.affinity(seed['artist'], seed['genre'], config) if sound else ('', 0)
     by_artist = {}
     for seed in seeds:
         name = artist_name(seed['artist'])
         if key(name) and key(name) not in blocked_artists and allowed_style(seed, config):
             by_artist.setdefault(key(name), (name, seed))
     choices = sorted(by_artist.values(), key=lambda pair: rng.random() ** (
-        1 / (1 + 3 * pair[1]['liked'] + math.log1p(max(0, pair[1]['plays'])))
+        1 / ((1 + 3 * pair[1]['liked'] + math.log1p(max(0, pair[1]['plays']))) * (1 + affinity(pair[1])[1]))
     ), reverse=True)[:3]
     focuses = [] if from_song else style_focuses(config)
+    # Leave a custom style list (including a deliberate clear) alone.
+    use_styles = sound and config.get('profile_guide', False)
+    if use_styles:
+        focuses = sound.searches(rng, config)
     # Reserve a query for every selected style before the nine-query budget.
     # Previously the fourth style could disappear behind six artist queries.
-    queries = [(f"{focus} music official audio", '', True, f"Your style guidance: {focus}.")
+    label = 'Your sound' if use_styles else 'Your style guidance'
+    queries = [(f"{focus} music official audio", '', True, f"{label}: {focus}.")
                for focus in focuses] if config['mode'] != 'familiar' else []
     for index, (artist, seed) in enumerate(choices):
         focus = focuses[index % len(focuses)] if focuses else seed['genre']
+        if use_styles:
+            code = affinity(seed)[0]
+            focus = sound.styles[code]['query'] if code else seed['genre']
         if from_song and config['mode'] != 'familiar':
             queries.append((f"{seed['title'][:45]} {artist[:45]} similar songs official audio", artist, True,
                             f"Based on {seed['title']} by {artist}."))
@@ -283,7 +305,8 @@ def run(store, day, manual=False, context=None, *, review=False):
 
     rng = random.SystemRandom()
     matches, seen, failures = [], set(), []
-    queries = discovery_queries(seeds, blocked_artists, rng, config, from_song=bool(seed_id))
+    sound = store.sound if not seed_id and config.get('profile_mode') != 'off' else None
+    queries = discovery_queries(seeds, blocked_artists, rng, config, from_song=bool(seed_id), sound=sound)
     if review:
         if not queries:
             raise importer.ImportFailure('Add style guidance or choose different starting songs in Discovery settings.')
@@ -291,7 +314,8 @@ def run(store, day, manual=False, context=None, *, review=False):
         personal = [item for item in queries if item[1]]
         styles = [item for item in queries if not item[1]]
         rng.shuffle(personal)
-        rng.shuffle(styles)
+        if not sound or not config.get('profile_guide'):
+            rng.shuffle(styles)
         queries = (personal[:2] + styles + personal[2:])[:4]
 
     for query, artist, explore, reason in queries:
@@ -321,8 +345,15 @@ def run(store, day, manual=False, context=None, *, review=False):
             score = 4 * (artist_key not in recent_artists) + 2 * (artist_key not in known_artists)
             score += entry['artist'].casefold().endswith(' - topic')
             score += 0.6 / (rank + 1)  # A modest preference for higher source ranks.
+            reason_for_song = reason
+            if sound:
+                code, bonus = sound.affinity(performer, entry.get('genre'), config)
+                if code:
+                    # A profile match cannot cancel a recent-artist penalty.
+                    score += min(2.6, bonus * 1.35)
+                    reason_for_song = reason + ' Fits ' + sound.styles[code]['label'] + '.'
 
-            explanation = reason + (' New artist to your library.' if artist_key not in known_artists
+            explanation = reason_for_song + (' New artist to your library.' if artist_key not in known_artists
                                      else ' Artist already in your library.')
             matches.append((score, rng.random(), entry, title, performer, explanation))
     if queries and len(failures) == len(queries):

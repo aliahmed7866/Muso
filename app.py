@@ -111,6 +111,7 @@ class Store:
         self.temp.mkdir(exist_ok=True)
         self.discovery_changed = threading.Event()
         self.discovery_cache = {}
+        self.sound = None
         with self.db() as db:
             db.executescript(SCHEMA)
             db.execute('BEGIN IMMEDIATE')
@@ -350,6 +351,7 @@ class Store:
         seed = db.execute("""SELECT t.id,t.title,t.artist FROM tracks t
                              JOIN preferences p ON p.value=t.id WHERE p.key='discovery_seed'""").fetchone()
         return dict(enabled=not setting or setting[0] == '1', added=added, limit=config['daily_limit'],
+                    sound=self.sound.summary() if self.sound else [],
                     settings=config, batch_size=config['batch_size'],
                     seed=dict(seed) if seed else None,
                     revision=revisions.get('discovery_revision', ''), token=revisions.get('discovery_token', ''),
@@ -530,6 +532,8 @@ def create_app(data_dir=None):
             for playlist in playlists:
                 playlist['tracks'] = members[playlist['id']]
             discovery_status = store.discovery_status(db)
+            if store.sound:
+                store.sound.annotate(tracks, discovery_status['settings'])
             smart = [dict(row) for row in db.execute('SELECT * FROM smart_playlists ORDER BY rowid')]
             for entry in smart:
                 entry['rules'] = json.loads(entry['rules'])
@@ -649,7 +653,8 @@ def create_app(data_dir=None):
                 if not discovery.allowed_style(seed, status['settings']):
                     abort(409, 'This song has an Anime label. Change the Anime filter in Discovery settings to use it.')
             elif not discovery.seeds_for(db, status['settings']):
-                if not discovery.style_focuses(status['settings']) or status['settings']['mode'] == 'familiar':
+                guided = store.sound and status['settings']['profile_mode'] != 'off' and status['settings']['profile_guide']
+                if (not guided and not discovery.style_focuses(status['settings'])) or status['settings']['mode'] == 'familiar':
                     abort(409, 'No eligible starting songs. Change the starting point or add genre guidance in Discovery settings.')
             db.execute("INSERT OR REPLACE INTO preferences VALUES ('discovery_seed',?)", (seed_id or '',))
             db.execute("INSERT OR REPLACE INTO discovery_requests VALUES (1,'queued',0,'')")
@@ -668,6 +673,9 @@ def create_app(data_dir=None):
             if 'settings' in data:
                 try:
                     config = discovery.validate_settings(data['settings'], discovery.settings(db))
+                    if ('profile_focus' in data['settings'] and config['profile_focus'] != 'auto'
+                            and (not store.sound or config['profile_focus'] not in store.sound.styles)):
+                        raise ValueError('Choose an available style.')
                 except ValueError as exc:
                     abort(400, str(exc))
                 if config != discovery.settings(db):

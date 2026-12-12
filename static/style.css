@@ -705,3 +705,44 @@ body.keyboard-search main { padding: 0 16px 12px; }
 }
 .illustrated-player .now-playing .now-details p { color: #d4d6e2; }
 .illustrated-player .now-playing .up-next small { color: var(--scene-accent); }
+
+/* Six static ribbons echo the style controls. No cover fetches or animations. */
+.sound-card {
+  isolation: isolate; position: relative; overflow: hidden;
+  background: linear-gradient(115deg,#26233b 4%,#232636 58%,#293343);
+  border-color: #434155;
+}
+.sound-source { font-size: 10px; font-weight: 750; letter-spacing: .115em; color: #cbbaf6; }
+.sound-print {
+  position: absolute; z-index: -1; top: -19px; right: 0; width: min(52%,210px);
+  fill: none; stroke-width: 5.5; opacity: .86; pointer-events: none;
+  mask-image: linear-gradient(100deg, transparent 8%, #000 72%);
+}
+.sound-off .sound-print { opacity: .16; }
+.sound-heading { display: flex; gap: 8px; justify-content: space-between; align-items: center; }
+.sound-heading strong { font-size: 24px; font-weight: 740; letter-spacing: -.04em; }
+.sound-card .sound-tune { flex: 0 0 auto; min-height: 44px; padding: 6px 12px; border: 1px solid #ffffff44; background: #151628ed; border-radius: 24px; }
+.sound-tune .ui-icon { width: 18px; height: 18px; }
+.local-mix-card.sound-card p { margin: 3px 0 0; font-size: 13px; color: #ece9ff; text-shadow: 0 1px 4px #131424; }
+.sound-card .actions button:not(.primary) { background: #14162280; border-color: #ffffff26; }
+.tune-sound select { width: 100%; }
+.tune-sound>strong { margin-top: 4px; }
+.sound-choices { display: grid; gap: 5px; }
+.sound-choices button { justify-content: flex-start; min-width: 0; text-align: left; padding: 7px 12px; gap: 10px; background: #161a21; }
+.sound-choices button strong { flex: 1; overflow-wrap: anywhere; }
+.sound-choices button>span:first-child { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.sound-choices button small { font-weight: 450; font-size: 12px; }
+.sound-choices button[aria-pressed=true] { background: #343d2b; border-color: var(--lime); }
+.sound-tick { color: var(--lime); visibility: hidden; }
+[aria-pressed=true]>.sound-tick { visibility: visible; }
+.has-sound-card .hero { display: none; }
+.has-sound-card #body { margin-top: 0; }
+@media (min-width: 500px) {
+  .sound-choices { grid-template-columns: 1fr 1fr; }
+  .sound-choices>button:first-child { grid-column: 1/-1; }
+}
+@media (max-height: 670px) {
+  .tune-sound { gap: 9px; }
+  .tune-sound button { scroll-margin-block: 64px; }
+}
+.mix-settings select[aria-label='Mix sound'] { grid-column: 1/-1; width: 100%; }

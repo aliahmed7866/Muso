@@ -5,7 +5,7 @@ plugins {
 }
 val personalBuild = providers.gradleProperty("musoPersonal").map { it.toBoolean() }.getOrElse(true)
 val prepareCore by tasks.registering(Sync::class) {
-    from("../..") { include("app.py", "importer.py", "discovery.py", "backup.py", "recordings.py") }
+    from("../..") { include("app.py", "importer.py", "discovery.py", "backup.py", "recordings.py", "taste.py") }
     into(layout.buildDirectory.dir("generated/python"))
 }
 val prepareWeb by tasks.registering(Sync::class) {
@@ -20,8 +20,8 @@ android {
         applicationId = if (personalBuild) "app.muso.player.personal" else "app.muso.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 19
-        versionName = "11.2.0"
+        versionCode = 20
+        versionName = "11.3.0"
         manifestPlaceholders["musoAppLabel"] = "Muso"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

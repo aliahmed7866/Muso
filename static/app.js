@@ -55,6 +55,7 @@ const iconPaths = {
   next: 'M5 5l10 7-10 7zM19 5v14', previous: 'M19 5 9 12l10 7zM5 5v14',
   shuffle: 'M3 6h3c6 0 6 12 12 12h3M18 15l3 3-3 3M3 18h3c2 0 3-2 4-4M14 8c1-2 2-2 4-2h3M18 3l3 3-3 3',
   repeat: 'M3 10V6h16M16 3l3 3-3 3M21 14v4H5M8 15l-3 3 3 3',
+  tune: 'M3 7h4m4 0h10M3 17h10m4 0h4M9 4v6M15 14v6',
   spark: 'M12 2l3 7 7 3-7 3-3 7-3-7-7-3 7-3z',
   clock: 'M12 8v5l3 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
   check: 'M4 12l5 5L20 6',
@@ -657,6 +658,101 @@ function matchingPlaylists(query, lists = playlists) {
 const discoveryModes = {familiar:'Familiar artists', balanced:'Balanced', adventurous:'New artists'};
 const discoveryTopGenres = ['Bedroom Pop', 'Art Pop', 'Desi Pop', 'Soft Rock'];
 
+// The card only reads style summaries. Matching happens entirely on the device.
+const printColours = ['#c6a3ff','#ff9287','#ffc777','#eb9cd0','#79d6c7','#83bcff'];
+function soundPrint(styles) {
+  const ns = 'http://www.w3.org/2000/svg', print = document.createElementNS(ns, 'svg');
+  print.setAttribute('viewBox', '0 0 192 115');
+  print.setAttribute('aria-hidden', 'true');
+  print.setAttribute('class', 'sound-print');
+  styles.forEach(({strength}, i) => {
+    const y = 72 + i * 7;
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', 'M0 ' + y + ' C56 ' + y + ' 62 ' + (68 - strength*.57 + i*5) + ' 109 ' + (62 - strength*.48 + i*6)
+      + ' S159 ' + (59+i*6) + ' 211 ' + (13 + i*9));
+    path.setAttribute('stroke', printColours[i]); print.append(path);
+  });
+  return print;
+}
+function soundLabel(settings, styles) {
+  const selected = styles.find(style => style.id === settings.profile_focus);
+  return selected?.label || styles.slice(0, 3).map(s => s.label).join('  ·  ');
+}
+function soundCard(card, styles) {
+  const heading = node('div', undefined, 'sound-heading');
+  const title = node('strong', 'Your sound');
+  const tune = button('Tune', tuneSound, 'sound-tune', 'Tune your sound');
+  tune.prepend(icon('tune'));
+  heading.append(title, tune);
+  const credits = node('small', '', 'sound-source');
+  const summary = node('p');
+  const controls = node('div', undefined, 'actions');
+  controls.append(button('Play my mix', playPersonalMix, 'primary'), button('Create instant mix', () => instantMix()));
+  card.replaceChildren(soundPrint(styles), credits, heading, summary, controls);
+  card.classList.add('sound-card');
+  return () => {
+    const config = daily.settings, off = config.profile_mode === 'off';
+    card.classList.toggle('sound-off', off);
+    credits.textContent = off ? 'MUSO ONLY' : config.profile_mode === 'strong' ? 'SPOTIFY FOCUS' : 'SPOTIFY + MUSO';
+    summary.textContent = off ? 'Mixes use your saved music and Muso history.' : soundLabel(config, styles);
+    controls.hidden = !tracks.length;
+  };
+}
+async function tuneSound() {
+  await refresh({prune:false});
+  const {sound, settings, manual} = daily;
+  if (!sound?.length) return;
+  const form = node('form', undefined, 'stack tune-sound');
+  form.append(node('small', 'This Spotify snapshot stays on your phone. Muso also uses your likes and listening here. No live sync.'));
+  const mode = node('select'); mode.setAttribute('aria-label', 'Listening profile');
+  for (const [value, text] of [['blend','Blend with Muso'],['strong','Favour my Spotify taste'],['off','Muso only']]) {
+    const option = node('option', text); option.value = value; mode.append(option);
+  }
+  mode.value = settings.profile_mode;
+  const heading = node('strong','Give a style more weight');
+  const list = node('div', undefined, 'sound-choices');
+  let focus = sound.some(s=>s.id === settings.profile_focus) ? settings.profile_focus : 'auto';
+  const counts = new Map();
+  for (const t of tracks) if (t.sound) counts.set(t.sound, 1 + (counts.get(t.sound) || 0));
+  const summary = node('small', '', 'sound-description');
+  function highlight() {
+    const off = mode.value === 'off';
+    list.hidden = heading.hidden = off;
+    for (const option of list.children) option.setAttribute('aria-pressed', String(option.dataset.style === focus));
+    summary.textContent = off ? 'Your next mixes and discoveries will use Muso alone.' :
+      'Your choice guides mixes, autoplay and suggestions. Custom search genres take priority.';
+    if (['running','queued'].includes(manual?.status)) summary.textContent += ' Saving changes stops the active discovery batch.';
+  }
+  for (const [i, style] of [{id:'auto',label:'All styles'}, ...sound].entries()) {
+    const option = button('', () => {focus = style.id; highlight();}, '', style.label);
+    option.dataset.style = style.id;
+    const dot = node('span'); dot.style.background = i ? printColours[i-1] : 'var(--lime)';
+    const count = counts.get(style.id) || 0;
+    option.append(dot, node('strong', style.label));
+    if (i && count) option.append(node('small', count + ' saved'));
+    option.append(node('span', '✓', 'sound-tick'));
+    list.append(option);
+  }
+  mode.onchange = highlight; highlight();
+  const save = node('button', 'Save tuning', 'primary'); save.type = 'submit';
+  form.append(mode, heading, list, summary, save);
+  const dirty = () => mode.value !== settings.profile_mode || focus !== settings.profile_focus;
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (save.disabled) return;
+    save.disabled = true;
+    try {
+      if (dirty()) {
+        daily = await api('discovery','PATCH',{settings:{profile_mode:mode.value, profile_focus:focus}});
+        await refresh({prune:false});
+      }
+      dismissGuard = null; dialog.close(); updateDailyControls?.(); toast('Your sound is saved');
+    } catch (error) {toast(error.message);}
+    finally {save.disabled = false;}
+  };
+  if (modal('Tune your sound',form)) dismissGuard = () => !save.disabled && (!dirty() || confirm('Discard changes to your sound?'));
+}
+
 async function discoverySettings() {
   const latest = await api('discovery');
   daily = latest;
@@ -709,6 +805,22 @@ async function discoverySettings() {
   }
   focus.addEventListener('input', updateGenres); updateGenres();
   edit.append(genres);
+  if (latest.sound?.length && original.profile_mode !== 'off') {
+    const guide = node('label', undefined, 'discovery-check');
+    const toggle = node('input'); toggle.type = 'checkbox';
+    toggle.checked = original.profile_guide;
+    guide.append(toggle, node('span','Use Your sound for genre searches'));
+    edit.prepend(guide);
+    const manual = node('small','Muso will rotate your styles. Untick to choose custom genres.', 'muted');
+    guide.after(manual);
+    toggle.onchange = () => {
+      focusLabel.hidden = genres.hidden = toggle.checked;
+      manual.hidden = !toggle.checked;
+    };
+    toggle.onchange();
+    fields.profile_guide = toggle;
+    original.profile_guide = toggle.checked;
+  }
   const animeLabel = node('label', undefined, 'discovery-check'), anime = node('input');
   anime.type = 'checkbox'; anime.checked = original.exclude_anime !== false;
   anime.setAttribute('aria-label', 'Exclude Anime from discovery'); fields.exclude_anime = anime;
@@ -762,7 +874,9 @@ async function discoverySettings() {
   edit.onsubmit = async event => {
     event.preventDefault(); if (saving) return; saving = true; save.disabled = true;
     try {
-      daily = await api('discovery', 'PATCH', {settings:values()});
+      const settings = values();
+      if (settings.profile_guide) settings.focus = original.focus;
+      daily = await api('discovery', 'PATCH', {settings});
       dismissGuard = null; dialog.close(); updateDailyControls?.(); toast('Discovery settings saved');
     } catch (error) { toast(error.message); }
     finally { saving = false; save.disabled = false; }
@@ -828,6 +942,7 @@ function renderView() {
   $('search-dock').replaceChildren();
   $('search-dock').hidden = true;
   document.body.dataset.view = playlist ? 'playlist' : view;
+  document.body.classList.toggle('has-sound-card', view === 'discover' && Boolean(daily?.sound?.length));
   document.body.classList.remove('is-filtering', 'show-results');
   if (view === 'playlists') {
     renderPlaylists();
@@ -850,7 +965,8 @@ function renderView() {
       node('p', 'Use saved songs and listening history. No data needed.'),
       node('div', undefined, 'actions'));
     localMix.lastChild.append(button('Play my mix', playPersonalMix, 'primary'), button('Create instant mix', () => instantMix()));
-    if (tracks.length) $('body').append(localMix);
+    const updateSound = daily?.sound?.length ? soundCard(localMix, daily.sound) : null;
+    if (tracks.length || updateSound) $('body').append(localMix);
     const search = form('Song and artist', 'Search for a song or artist', 'Search', query => searchInto(query, results));
     const controls = node('div', undefined, 'card discovery-panel');
     const review = button('Review suggestions', () => searchInto(null, results));
@@ -887,11 +1003,14 @@ function renderView() {
     function updateDaily() {
       if (lastSearch?.review && lastSearch.revision !== daily?.revision) clearResults(results);
       updateResultActions();
+      updateSound?.();
       const config = daily.settings || {};
+      const styles = daily.sound?.length && config.profile_mode !== 'off' &&
+        config.profile_guide ? 'Your sound' : config.focus;
       const request = daily.manual;
       const fromSong = daily.seed && ['queued', 'running'].includes(request?.status);
       direction.textContent = `${discoveryModes[config.mode] || 'Balanced'} · Up to ${daily.batch_size || 5} per batch`
-        + (fromSong ? ' · Song-based discovery' : config.focus ? ` · ${config.focus}` : '') + (config.exclude_anime ? ' · Anime excluded' : '')
+        + (fromSong ? ' · Song-based discovery' : styles ? ` · ${styles}` : '') + (config.exclude_anime ? ' · Anime excluded' : '')
         + (config.studio_only !== false ? ' · Studio only' : '');
       const unheardCount = tracks.filter(track => track.discovered_on && !track.plays).length;
       unheard.hidden = !unheardCount;
@@ -1578,6 +1697,23 @@ async function instantMix(seedId = '') {
     const option = node('option', 'Up to ' + minutes + ' min'); option.value = 'm' + minutes; length.append(option);
   }
   length.value = saved.minutes ? 'm' + saved.minutes : String(saved.limit); settings.append(mode, length);
+  const styleFilter = node('select');
+  styleFilter.setAttribute('aria-label','Mix sound');
+  const allSounds = node('option', 'All styles'); allSounds.value = ''; styleFilter.append(allSounds);
+  if (!seed && daily?.settings?.profile_mode !== 'off') {
+    for (const style of daily?.sound || []) {
+      const count = tracks.filter(t => t.sound === style.id).length;
+      if (!count) continue;
+      const option = node('option', style.label + ' · ' + count + ' saved');
+      option.value = style.id; styleFilter.append(option);
+    }
+    if (styleFilter.options.length > 1) {
+      settings.append(styleFilter);
+      if ([...styleFilter.options].some(opt => opt.value === daily.settings.profile_focus)) {
+        styleFilter.value = daily.settings.profile_focus;
+      }
+    }
+  }
   const summary = node('p', '', 'muted'); summary.setAttribute('role', 'status');
   const preview = node('ol', undefined, 'mix-preview');
   const actions = node('div', undefined, 'actions');
@@ -1587,7 +1723,8 @@ async function instantMix(seedId = '') {
     const timed = length.value.startsWith('m');
     const preferences = {mode: mode.value, limit: timed ? 60 : Number(length.value), minutes: timed ? Number(length.value.slice(1)) : 0};
     try { localStorage.setItem(mixKey, JSON.stringify(preferences)); } catch {}
-    mix = MusoMix.create(tracks, {seedId, ...preferences});
+    const pool = styleFilter.value ? tracks.filter(t => t.sound === styleFilter.value) : tracks;
+    mix = MusoMix.create(pool, {seedId, ...preferences});
     summary.textContent = `${mix.length} ${mix.length === 1 ? 'song' : 'songs'} · ${totalTime(mix.reduce((sum, track) => sum + (track.duration || 0), 0))} · On this device`;
     if (timed) {
       summary.textContent += ' · Whole songs only';
@@ -1598,7 +1735,7 @@ async function instantMix(seedId = '') {
       const item = node('li'); item.append(node('strong', track.title), node('small', track.artist + (track.duration ? ' · ' + time(track.duration) : ''))); return item;
     }));
   }
-  mode.onchange = length.onchange = generate;
+  styleFilter.onchange = mode.onchange = length.onchange = generate;
   generate(); content.append(intro, settings, summary, actions, preview);
   modal('Instant mix', content);
 }

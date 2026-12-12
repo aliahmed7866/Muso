@@ -33,20 +33,33 @@
         if (key(seed.genre) && key(seed.genre) === key(track.genre)) weight += 4;
         if (key(seed.album) && performer === artist(seed) && key(seed.album) === key(track.album)) weight += 2;
       }
+      // Affinity is a multiplier, so recent-play and explicit mix choices still matter.
+      weight *= 1 + Math.min(7, Math.max(0, Number(track.affinity) || 0));
+      if (track.sound && track.sound === seed?.sound) weight *= 2;
       // Weighted sampling without replacement; the caller may seed randomness in tests.
       const draw = Math.max(Number.EPSILON, Math.min(1 - Number.EPSILON, Number(random()) || 0));
       return {track, performer, priority: -Math.log(draw) / weight};
     });
+    // Reserve occasional slots for relevant songs in a very large untagged library.
+    // Never force a repeat, a recent listen or an override of an explicit mix mode.
+    const guided = mode === 'balanced' && candidates.some(c => c.track.affinity > 0);
     while (result.length < limit && candidates.length) {
       const previous = result.length ? artist(result[result.length - 1]) : '';
       const canVary = candidates.some(candidate => candidate.performer !== previous && fits(candidate.track));
-      let best = -1, priority = Infinity;
+      const anchor = guided && (result.length - (seed ? 1 : 0)) % 3 === 0;
+      let best = -1, priority = Infinity, relevant = -1, ranked = Infinity;
       for (let index = 0; index < candidates.length; index++) {
         const candidate = candidates[index];
         if (!fits(candidate.track) || (canVary && candidate.performer === previous)) continue;
         const score = candidate.priority * (1 + 2 * (counts.get(candidate.performer) || 0));
         if (score < priority) { best = index; priority = score; }
+        if (anchor && score < ranked && candidate.track.affinity > 0 && !counts.has(candidate.performer)
+            && (!seed?.sound || seed.sound === candidate.track.sound)
+            && (!candidate.track.last_played || now - candidate.track.last_played >= 86400)) {
+          relevant = index; ranked = score;
+        }
       }
+      if (relevant !== -1) best = relevant;
       if (best === -1) break;
       const [chosen] = candidates.splice(best, 1);
       result.push(chosen.track);

@@ -31,6 +31,8 @@ def start(root, assets, worker=True):
     _web.template_folder = str(Path(assets) / 'templates')
     _web.static_folder = str(Path(assets) / 'static')
     _store = _web.extensions['store']
+    import taste
+    _store.sound = taste.load(assets, root)
     # Discovery remains opt-in on a fresh Android install, avoiding unexpected downloads.
     with _store.db() as db:
         db.execute("INSERT OR IGNORE INTO preferences VALUES ('discovery','0')")
@@ -99,6 +101,9 @@ def continuation_items(queued, recent, seed_id):
     with _store.db() as db:
         rows = [dict(row) for row in db.execute(
             'SELECT id,artist,genre,liked,plays,last_played,filename FROM tracks')]
+        if _store.sound:
+            import discovery
+            _store.sound.annotate(rows, discovery.settings(db))
     seed = next((row for row in rows if row['id'] == seed_id), {})
     def normalise(value):
         return ''.join(char for char in unicodedata.normalize('NFKD', value or '')
@@ -117,6 +122,9 @@ def continuation_items(queued, recent, seed_id):
         performer = normalise(row['artist'])
         if performer and performer != 'unknown artist' and performer == normalise(seed.get('artist')):
             weight += 2
+        weight *= 1 + row.get('affinity', 0)
+        if row.get('sound') and row['sound'] == seed.get('sound'):
+            weight *= 2
         if age < 1:
             weight *= 0.25
         ranked.append((row['id'] in heard, -math.log(max(random.random(), 1e-12)) / weight, row))
