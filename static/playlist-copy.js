@@ -135,23 +135,32 @@ function copyPlaylist(value = '', start = false) {
         more.hidden = shown===items.length;
       }
       renderMore();
+      const find=node('input');
+      find.type='checkbox';
+      const option=node('label',undefined,'copy-find');
+      option.append(find,node('span','Find and save missing songs'));
+      const showFind=!data.existing && count<items.length;
       const save = button(data.extra ? 'Add '+data.extra+' songs' : data.existing ? 'Open playlist':'Copy playlist',async () => {
         if (save.disabled) return;
         save.disabled = true;
         try {
           const result = data.existing && !data.extra ? {id:data.existing} :
-            await api('playlist-copies','POST',{name:name.value.trim(),preview:data.preview,extend:!!data.extra});
+            await api('playlist-copies','POST',{name:name.value.trim(),preview:data.preview,extend:!!data.extra,find_missing:find.checked});
           if (!present()) return;
           dialog.close();
           await refresh({prune:false});
           navigate(result.id);
+          if (find.checked) await copyDetails(result.id);
         } finally {save.disabled=false;}
       },'primary');
       name.oninput=()=>{save.disabled=!name.value.trim();};
       const actions = node('div',undefined,'copy-footer');
       actions.append(button('Back',()=>editor(asText),'quiet'),save);
+      const footer=node('div',undefined,'copy-commit');
+      if (showFind) footer.append(option);
+      footer.append(actions);
       shell.replaceChildren(summary, data.existing ? node('small',data.extra ? 'Append the missing songs without changing your edits.' : 'You already copied this playlist. Your edits are safe.') : name,
-        sourceCredit(data),list,more,actions);
+        sourceCredit(data),list,more,footer);
       dialog.scrollTop = 0;
     } catch (error) {
       if (present() && revision===sequence) editor(asText,error.message);
@@ -241,11 +250,19 @@ async function copyDetails(pid,position = 0) {
       const top = first ? position : dialog.scrollTop;
       first = false;
       const count = items.length-missing.length;
-      shell.replaceChildren(copyLabel(data.name,count+' ready · '+missing.length+' to find',pid));
+      shell.replaceChildren(copyLabel(data.name,count+' of '+items.length+' ready'+
+        (active.length?' · '+active.length+' queued or searching':'')+
+        (review.length?' · '+review.length+' to review':''),pid));
+      if (missing.length) {
+        const progress=node('progress');
+        progress.max=items.length;
+        progress.value=count;
+        progress.setAttribute('aria-label','Songs ready');
+        shell.append(progress);
+      }
       const commands=node('div',undefined,'copy-actions');
       if (active.length) {
-        commands.append(button('Stop queued',()=>update('stop'),'quiet'),
-          node('small',active.length+' in progress'));
+        commands.append(button('Stop queued',()=>update('stop'),'quiet'));
       } else if (waiting.length + review.length > 10) {
         const all=button('Find & save all '+(waiting.length+review.length),()=>update('save_all'),'primary');
         all.prepend(icon('download'));
@@ -310,7 +327,7 @@ function chooseCopySong(pid,row,position) {
       if (panel.isConnected && dialog.open) {busy=false;await back();}
     } finally {busy=false;panel.inert=false;}
   }
-  const job={choose:(result,video=false)=>save({action:'pick',url:result.url,...(video?{video_audio:true}:{})})};
+  const job={target:row,choose:(result,video=false)=>save({action:'pick',url:result.url,...(video?{video_audio:true}:{})})};
   const search=form('Find recording','Song or artist','Search', q=>searchInto(q,results,job),query);
   const local=button('Choose from library',()=>{
     const input=node('input');input.type='search';input.placeholder='Find a saved song';input.setAttribute('aria-label',input.placeholder);

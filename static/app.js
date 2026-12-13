@@ -2632,7 +2632,9 @@ function findResultAudio(result,job,list) {
 
 function candidates(results, job, review = false) {
   const list = node('div', undefined, 'stack');
-  if (!results.length) list.append(node('p', review ? 'No new matches. Try another style or a broader discovery direction.' : job?.replacement ? 'No matching studio release. Try a shorter title and the main artist.' : 'No matches for this search. Try a shorter title or another artist.'));
+  if (!results.length && job?.target) {
+    list.append(node('p','No close match for this song. Try a different spelling or another artist credit.','muted'));
+  } else if (!results.length) list.append(node('p', review ? 'No new matches. Try another style or a broader discovery direction.' : job?.replacement ? 'No matching studio release. Try a shorter title and the main artist.' : 'No matches for this search. Try a shorter title or another artist.'));
   const replacement = job?.replacement;
   for (const result of results) {
     const card = node('div', undefined, 'card recording');
@@ -2676,7 +2678,11 @@ function candidates(results, job, review = false) {
     if (!job && !collection && artist) card.append(iconButton('compass',()=>exploreResult(result),'Discover from '+result.title,'explore-song'));
     else if (!job) card.classList.add('wide-title');
     if (actions.children.length===1) actions.classList.add('link-only');
-    if (result.reason) card.append(node('small', result.reason, 'match-reason'));
+    if (job?.target) {
+      const difference=Math.round(Math.abs(job.target.duration-result.duration));
+      const length=job.target.duration && result.duration ? (difference?' · '+difference+'s apart':' · Same length'):'';
+      card.append(node('small', (result.importable===false?'Video option':'Title and artist match')+length,'match-reason'));
+    } else if (result.reason) card.append(node('small', result.reason, 'match-reason'));
     card.append(actions);
     list.append(card);
   }
@@ -2708,6 +2714,10 @@ async function searchInto(query, results, job, studio = false, selectedVideo = n
   try {
     const payload = review ? {review:true} : studio ? {query,studio_only:true} : {query};
     if (selectedVideo) payload.selected_video=audioSelection(selectedVideo);
+    if (job?.target) {
+      const {title,artist,duration}=job.target;
+      payload.match_track={title,artist,duration};
+    }
     const task = await api('search/tasks', 'POST', payload);
     const started = Date.now();
     const deadline = started + 180000;
@@ -2743,8 +2753,10 @@ async function searchInto(query, results, job, studio = false, selectedVideo = n
 function matchDialog(job) {
   const results = node('div');
   if (job.status === 'failed') results.append(node('p', 'Search by artist and song, or paste a different YouTube link. Choosing a version replaces this failed import.', 'muted'));
-  const query=job.title.replace(/\s+·\s+/g,' ').slice(0,160);
-  if (job.status !== 'failed' && job.candidates.length) results.append(candidates(job.candidates, job.id));
+  const target=job.target;
+  const query=target ? (target.title+' '+target.artist.split(', ')[0]).slice(0,160) : job.title.replace(/\s+·\s+/g,' ').slice(0,160);
+  const review=target ? {target,choose:(hit,video=false)=>importLink(hit.url,job.id,hit.title,video)} : job.id;
+  if (job.status !== 'failed' && job.candidates.length) results.append(candidates(job.candidates, review));
   if (job.status==='failed' && job.provider==='youtube' && !job.video_url && job.message.startsWith('Skipped this source.')) {
     results.append(videoChoice({url:job.selected_url || job.url,title:job.title},job.id));
   }
@@ -2756,9 +2768,10 @@ function matchDialog(job) {
   const choice=node('label',undefined,'exact-video');
   choice.append(exact,node('span','Keep the video soundtrack, including dialogue or intros'));
   paste.append(node('summary','Use a YouTube link'),linkForm,choice);
-  panel.append(form('Refine search', 'Song and artist', 'Search', q => searchInto(q, results, job.id), query),paste,results);
-  if (modal(job.title || 'Choose a recording',panel) && job.status==='needs_match' && !job.candidates.length && query) {
-    searchInto(query,results,job.id);
+  if (target) panel.append(copyLabel(target.title,target.artist+(target.duration?' · '+time(target.duration):''),target.ref||query));
+  panel.append(form('Refine search', 'Song and artist', 'Search', q => searchInto(q, results, review), query),paste,results);
+  if (modal(target?'Choose a recording':job.title || 'Choose a recording',panel) && job.status==='needs_match' && !job.candidates.length && query) {
+    searchInto(query,results,review);
   }
 }
 

@@ -309,6 +309,11 @@ class Store:
                 raise
         return track_id
 
+    @staticmethod
+    def verify_match(row, candidate):
+        if not playlist_copy.fits(row, candidate, strict=True):
+            raise importer.ImportFailure('This recording differs from the requested song. Choose another version.')
+
     def import_matching_recording(self, job, row, folder):
         reference = playlist_copy.spotify_source(row)
         with self.db() as db:
@@ -322,10 +327,10 @@ class Store:
         choices, candidates = playlist_copy.auto_candidates(row)
 
         def verify(candidate):
-            if not playlist_copy.fits(row, candidate, strict=True):
-                raise importer.ImportFailure('The full recording differed from the Spotify track.')
+            self.verify_match(row, candidate)
 
         last_error = None
+        rejected = set()
         for candidate in candidates:
             url = candidate['url']
             with self.db() as db:
@@ -336,6 +341,7 @@ class Store:
                     job['selected_url'] = url
                     self.finish_import(job, track['id'], already_saved=True, reference=reference)
                     return
+                rejected.add(url)
                 continue
 
             self.update_job(job['id'], message='Checking the recording and saving audio…')
@@ -349,6 +355,7 @@ class Store:
                 verify(metadata)
             except importer.ImportFailure as exc:
                 last_error = exc
+                rejected.add(url)
                 continue
             result = {}
             track_id = self.add_track(path, metadata, result=result)
@@ -360,7 +367,7 @@ class Store:
                    if candidates else 'No studio recording matched closely enough. Choose a source or search again.')
         if last_error:
             message = str(last_error)[:500]
-        self.update_job(job['id'], status='needs_match', candidates=json.dumps(choices),
+        self.update_job(job['id'], status='needs_match', candidates=json.dumps([h for h in choices if h['url'] not in rejected]),
                         selected_url=None, message=message)
 
     def process_one(self):
@@ -377,19 +384,27 @@ class Store:
                 replacement = self.replacement_target(db, job['id'])
                 options = {} if replacement else recordings.options(discovery.settings(db))
                 existing = self.saved_source(db, job['selected_url'] or job['url'])
-                slot = db.execute('SELECT * FROM list_slots WHERE job_id=?', (job['id'],)).fetchone()
+                target = playlist_copy.reference(db, job['id'])
+                if existing and target and not job['video_url'] and job['provider'] != 'playlist':
+                    self.verify_match(target, db.execute('SELECT * FROM tracks WHERE id=?', (existing['id'],)).fetchone())
             if existing and replacement:
                 raise importer.ImportFailure('That version is already saved. Select another release.')
             if existing and job['provider'] != 'playlist':
-                self.finish_import(job, existing['id'], already_saved=True)
+                self.finish_import(job, existing['id'], already_saved=True,
+                                   reference=playlist_copy.spotify_source(target) if target else None)
                 return True
             if job['provider'] == 'playlist':
-                if not slot:
+                if not target:
                     raise importer.ImportFailure('This playlist is no longer available.')
-                self.import_matching_recording(job, slot, folder)
+                self.import_matching_recording(job, target, folder)
                 return True
             if job['provider'] == 'spotify' and not job['selected_url']:
-                self.import_matching_recording(job, playlist_copy.read_track(job['url']), folder)
+                if not target:
+                    target = playlist_copy.read_track(job['url'])
+                    with self.db() as db:
+                        db.execute('INSERT INTO spotify_targets VALUES (?,?,?,?,?)',
+                                   (job['id'],target['title'],target['artist'],target['duration'],target['ref']))
+                self.import_matching_recording(job, target, folder)
                 return True
 
             self.update_job(job['id'], message='Checking the recording and saving audio…')
@@ -397,13 +412,19 @@ class Store:
             source = job['selected_url'] or job['url']
             if not replacement and job['video_url'] and job['video_url'] == source:
                 options = dict(video_url=source)
+            elif target:
+                options = dict(versions=playlist_copy.requested_versions(target),
+                               expected=lambda hit: self.verify_match(target, hit))
             path, metadata = importer.download(source, folder, **options)
+            if target and not job['video_url']:
+                self.verify_match(target, metadata)
             if replacement:
                 self.replace_audio(job, path, metadata)
             else:
                 result = {}
                 track_id = self.add_track(path, metadata, result=result)
-                self.finish_import(job, track_id, already_saved=result.get('duplicate', False))
+                self.finish_import(job, track_id, already_saved=result.get('duplicate', False),
+                                   reference=playlist_copy.spotify_source(target) if target else None)
         except importer.RecordingRejected as exc:
             self.update_job(job['id'], status='failed', title=exc.query, message=str(exc))
         except Exception as exc:
@@ -1066,8 +1087,17 @@ def create_app(data_dir=None):
                       LEFT JOIN replacements r ON r.job_id=j.id WHERE status != 'done' OR created > ?
                       ORDER BY status='done', created DESC LIMIT 100""", (time.time() - 7 * 86400,))]
             last_play = db.execute('SELECT MAX(id) FROM listening_events').fetchone()[0] or 0
-        for row in rows:
-            row['candidates'] = json.loads(row['candidates'])
+            for row in rows:
+                row['candidates'] = json.loads(row['candidates'])
+                if row['status'] not in ('needs_match', 'failed'):
+                    continue
+                target = playlist_copy.reference(db, row['id'])
+                if not target and row['provider']=='spotify' and ' · ' in row['title']:
+                    # Previously queued jobs only retained a display title.
+                    target = playlist_copy.song(*row['title'].split(' · ',1))
+                if target:
+                    row['target'] = target
+                    row['candidates'] = playlist_copy.review_choices(target, row['candidates'])
         return jsonify(jobs=rows, last_play=last_play)
 
     @app.post('/api/import')
@@ -1147,14 +1177,26 @@ def create_app(data_dir=None):
             assert_no_pending(db, job_id, url)
             # Only Spotify is a reference to a different recording. Replacing
             # a failed direct URL must not make that URL an alias of the new one.
+            if job['provider']=='spotify' and not playlist_copy.reference(db,job_id) and ' · ' in job['title']:
+                title, artist = job['title'].split(' · ',1)
+                db.execute('INSERT INTO spotify_targets VALUES (?,?,?,?,?)',
+                           (job_id,title,artist,0,job['url'].split('/')[-1]))
             if job['provider'] != 'spotify':
                 db.execute("UPDATE jobs SET url=?,provider='youtube',title=? WHERE id=?",
                            (url, text_field(data, 'title') if data.get('title') else '', job_id))
                 job = dict(url=url)
             existing = store.saved_source(db, url)
             if existing:
+                target = playlist_copy.reference(db, job_id)
+                if target and data.get('video_audio') is not True:
+                    saved = db.execute('SELECT * FROM tracks WHERE id=?',(existing['id'],)).fetchone()
+                    if not playlist_copy.fits(target, saved):
+                        abort(409,'That saved recording does not match this song.')
                 store.remember_sources(db, existing['id'], job['url'], url)
-                playlist_copy.finish(db, job_id, existing['id'])
+                try:
+                    playlist_copy.finish(db, job_id, existing['id'])
+                except importer.ImportFailure as exc:
+                    abort(409,str(exc))
                 db.execute("""
                     UPDATE jobs SET selected_url=?,status='done',track_id=?,title=?,message=?,updated=? WHERE id=?
                 """, (url, existing['id'], existing['title'], 'Already in your library', time.time(), job_id))
@@ -1186,24 +1228,50 @@ def create_app(data_dir=None):
             abort(400, 'Invalid video artist.')
         return text_field(video, 'title', 500), artist.strip()
 
-    def search_entries(query, strict, video):
+    def review_target(data, query):
+        if 'match_track' not in data:
+            return None
+        row = data['match_track']
+        if not query or not isinstance(row, dict):
+            abort(400,'Choose a song to match.')
+        return playlist_copy.song(text_field(row,'title'),text_field(row,'artist'),row.get('duration'))
+
+    def search_entries(query, strict, video, target):
+        if target:
+            versions = playlist_copy.requested_versions(target)
+            if strict:
+                selected = recordings.video_matcher(*video) if video else None
+                def matches(hit):
+                    return playlist_copy.fits(target,hit,strict=True) and (not selected or selected(hit))
+                hits = importer.studio_search(query, matches, versions=versions)
+                hits = [hit for hit in hits if matches(hit)]
+            else:
+                hits = playlist_copy.review_choices(target, importer.search(query,mode='youtube',versions=versions))
+                if not any(hit.get('importable') is not False for hit in hits):
+                    try:
+                        extra = importer.music_search(query,versions=versions)
+                    except Exception:
+                        # A secondary provider failure should not hide a matching video.
+                        if not hits:
+                            raise importer.ImportFailure('Could not check YouTube Music. Retry the search.') from None
+                    else:
+                        hits.extend(extra)
+            return playlist_copy.review_choices(target,hits)
         if strict:
             if not video:
                 return importer.studio_search(query)
             matches = recordings.video_matcher(*video)
-            # The predicate also triggers catalogue fallback. studio_search
-            # retains loose results for playlist review, so filter its output.
             return [hit for hit in importer.studio_search(query, matches) if matches(hit)]
         with store.db() as db:
             options = recordings.options(discovery.settings(db))
         return importer.search(query, mode='youtube', **options)
 
-    def search_task(task_id, query, strict, video):
+    def search_task(task_id, query, strict, video, target):
         try:
             if query is None:
                 entries = discovery.run(store, date.today().isoformat(), review=True)
             else:
-                entries = search_entries(query, strict, video)
+                entries = search_entries(query, strict, video, target)
             result = dict(status='done', results=entries)
         except importer.ImportFailure as exc:
             result = dict(status='failed', error=str(exc)[:700])
@@ -1222,24 +1290,26 @@ def create_app(data_dir=None):
         query = None if data.get('review') is True else text_field(data, 'query', 160)
         strict = data.get('studio_only') is True
         video = selected_video(data, query, strict)
+        target = review_target(data, query)
         with search_tasks_lock:
             now = time.monotonic()
             for task_id, task in list(search_tasks.items()):
                 if task['status'] != 'running' and now - task['updated'] > 900:
                     del search_tasks[task_id]
             for task_id, task in search_tasks.items():
-                if task['query'] == query and task['strict'] == strict and task['video'] == video and task['status'] == 'running':
+                if (task['query'] == query and task['strict'] == strict and task['video'] == video
+                        and task['target'] == target and task['status'] == 'running'):
                     return jsonify(id=task_id, status='running'), 202
             if not search_lock.acquire(blocking=False):
                 abort(429, 'Another search is running. Wait for it to finish, then retry.')
             task_id = uuid.uuid4().hex
-            search_tasks[task_id] = dict(query=query, strict=strict, video=video, status='running', updated=now)
+            search_tasks[task_id] = dict(query=query, strict=strict, video=video, target=target, status='running', updated=now)
             # Retain only a small number of results on phones with limited memory.
             while len(search_tasks) > 16:
                 oldest = next(key for key, value in search_tasks.items() if value['status'] != 'running')
                 del search_tasks[oldest]
             try:
-                threading.Thread(target=search_task, args=(task_id, query, strict, video), daemon=True).start()
+                threading.Thread(target=search_task, args=(task_id, query, strict, video, target), daemon=True).start()
             except Exception:
                 del search_tasks[task_id]
                 search_lock.release()
@@ -1252,7 +1322,7 @@ def create_app(data_dir=None):
             task = search_tasks.get(task_id)
             if task is None:
                 abort(404, 'This search expired or Muso restarted. Search again.')
-            return jsonify({key: value for key, value in task.items() if key not in ('query', 'updated', 'strict', 'video')})
+            return jsonify({key: value for key, value in task.items() if key not in ('query', 'updated', 'strict', 'video', 'target')})
 
     @app.post('/api/search')
     def search():
@@ -1260,10 +1330,11 @@ def create_app(data_dir=None):
         query = text_field(data, 'query', 160)
         strict = data.get('studio_only') is True
         video = selected_video(data, query, strict)
+        target = review_target(data, query)
         if not search_lock.acquire(blocking=False):
             abort(429, 'A search is already running. Please wait.')
         try:
-            return jsonify(results=search_entries(query, strict, video))
+            return jsonify(results=search_entries(query, strict, video, target))
         finally:
             search_lock.release()
 

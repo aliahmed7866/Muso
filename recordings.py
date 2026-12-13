@@ -104,7 +104,16 @@ def recording_identity(title, artist, *, ignore_remaster=False, primary_only=Tru
     # Treat channel branding and duplicated credits as formatting. Keep
     # alternate recording markers such as live, remix, edit and acoustic.
     def folded(value):
-        return ''.join(c for c in unicodedata.normalize('NFKD', value.casefold()) if c.isalnum())
+        # Drop Latin accents but retain vowel signs in scripts such as Devanagari.
+        letters = []
+        latin = False
+        for c in unicodedata.normalize('NFKD', value.casefold()):
+            if c.isalnum():
+                latin = unicodedata.name(c, '').startswith('LATIN ')
+                letters.append(c)
+            elif not latin and unicodedata.category(c).startswith('M'):
+                letters.append(c)
+        return ''.join(letters)
 
     artist = TOPIC.sub('', unicodedata.normalize('NFKC',artist)).strip()
     artist = re.sub(r'(?:\s+official|vevo)$', '', artist, flags=re.I).strip()

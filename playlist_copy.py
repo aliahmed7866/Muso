@@ -21,6 +21,9 @@ ID = r'[a-zA-Z0-9]{22}'
 ROOT = 'https://open.spotify.com/playlist/'
 SHORT = {'spotify.link', 'spotify.app.link', 'spoti.fi'}
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS spotify_targets (
+ job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+ title TEXT NOT NULL, artist TEXT NOT NULL, duration REAL NOT NULL, ref TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS list_copies (
  playlist_id TEXT PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE,
  source TEXT UNIQUE, limited INTEGER NOT NULL DEFAULT 0);
@@ -243,7 +246,18 @@ def pasted(text):
         artist = next((i for i, col in enumerate(names) if col in ('artist','artist name(s)','artist name','artists','artistname')), None)
         title = next((i for i, col in enumerate(names) if col in ('title','track','track name','song','trackname')), None)
         if artist is not None and title is not None:
-            rows = [song(r[title], r[artist].replace(';', ', ')) if len(r) > max(artist, title) else None for r in reader if r]
+            def column(row, *labels):
+                return next((row[i].strip() for i,key in enumerate(names) if key in labels and i<len(row)), '')
+            rows = []
+            for r in reader:
+                if not r:
+                    continue
+                ms = column(r, 'duration (ms)', 'duration_ms', 'duration ms', 'durationms')
+                uri = column(r, 'track uri', 'spotify uri', 'spotify track uri', 'track id', 'track url')
+                match = re.fullmatch(r'(?:spotify:track:|https://open\.spotify\.com/track/)?(' + ID + r')(?:\?[^ ]*)?', uri)
+                seconds = int(ms)/1000 if re.fullmatch(r'[0-9]{1,8}', ms) else 0
+                rows.append(song(r[title], re.sub(r';\s*', ', ', r[artist]), seconds,
+                                 match[1] if match else '') if len(r)>max(artist,title) else None)
         else:
             rows = []
             for line in text.splitlines():
@@ -271,7 +285,12 @@ def credit_keys(text):
 
 
 def name_for_match(item):
-    title = item['title']
+    title = recordings.clean(item['title'])
+    title = re.sub(r'\s*[\[(](?:official (?:studio )?audio|audio oficial)[\])]\s*$', '', title, flags=re.I)
+    # Strip a repeated primary artist even when the upload credits multiple artists.
+    parts = re.split(r'\s+[-–—|·]\s+', title, maxsplit=1)
+    if len(parts)==2 and identity('',parts[0],primary_only=False)[1] == identity('',item['artist'])[1]:
+        title = parts[1]
     # Do not strip arbitrary subtitles. Only collapse known catalogue fields.
     title = re.sub(r'''(?ix)(?:\s*[\[(]|\s+[-–—]\s+)from\s+["“][^"”]+["”](?:\s+soundtrack)?[)\]]?\s*$''', '', title)
     label = re.search(r'\s*[\[(](?:with\s+)?([^()\[\]]+)[)\]]\s*$',title,re.I)
@@ -280,6 +299,15 @@ def name_for_match(item):
         parts = [identity('',s)[1] for s in re.split(r'\s+(?:x|&|and)\s+|,\s+', label[1], flags=re.I)]
         if len(names)>1 and all(s in names for s in parts) and any(s in names[1:] for s in parts):
             title = title[:label.start()]
+    return title
+
+
+def credited(item):
+    """Compare unbracketed guest credits as credits, never as part of the title."""
+    title = name_for_match(item)
+    note = re.search(r'\s+(?:feat\.?|ft\.?|featuring)\s+([^()\[\]|]+)$',title,re.I)
+    if note and not recordings.excluded(note[1]):
+        title = title[:note.start()] + ' (feat. ' + note[1] + ')'
     return title
 
 
@@ -295,8 +323,8 @@ def fits(row, candidate, strict=False):
     actual, credit = identity(candidate['title'], candidate['artist'])
     if not all((target, lead, actual, credit)):
         return False
-    if not timed:
-        return (target, lead) == (actual, credit)
+    if not timed and lead != credit:
+        return False
 
     artists = credit_keys(row['artist'])
     credits = credit_keys(candidate['artist'])
@@ -316,22 +344,31 @@ def fits(row, candidate, strict=False):
 
     # A solo track and its guest edition can have identical runtimes.
     # Require named guests to appear in the title or the actual credits.
-    guest = recordings.guest_credit(candidate['title'])
-    if guest and len(artists)==1 and not recordings.guest_credit(row['title']):
+    wanted_title, found_title = credited(row), credited(candidate)
+    guest = recordings.guest_credit(found_title)
+    note = recordings.guest_credit(wanted_title)
+    if guest and guest != note and guest not in artists[1:]:
         return False
-    note = recordings.guest_credit(row['title'])
-    if note and guest and note != guest and not shared:
+    if note and guest and note != guest:
         return False
-    if note and not guest and not shared and len(artists)>1:
-        if gap > 1 or not recordings.AUDIO.search(candidate['title']):
+    if note and not guest and note not in credits and len(artists)==1:
+        return False
+    if len(artists)==1 and len(credits)>1 and not note and lead==credit:
+        return False
+    if len(artists)>1 and len(credits)>1 and lead==credit and not shared:
+        return False
+    if note and not guest and note not in credits and len(artists)>1:
+        if not timed or gap > 1 or not recordings.AUDIO.search(candidate['title']):
             return False
 
-    target = identity(name_for_match(row),row['artist'])[0]
-    actual = identity(name_for_match(candidate),candidate['artist'])[0]
+    target = identity(wanted_title,row['artist'])[0]
+    actual = identity(found_title,candidate['artist'])[0]
     if not target or not actual:
         return False
     if target == actual:
         return True
+    if not timed:
+        return False
     # A two-part title may be published under just the first name.
     # Require two credits and guard the second half against edition markers.
     parts = re.split(r'\s*[-–—|]\s*',row['title'],maxsplit=1)
@@ -407,8 +444,8 @@ def summaries(db, playlists):
 
 def finish(db, job_id, track_id):
     row = db.execute('SELECT * FROM list_slots WHERE job_id=?', (job_id,)).fetchone()
-    if row:
-        attach(db, row, track_id)
+    if row and not attach(db, row, track_id):
+        raise importer.ImportFailure("Already used for another song in this playlist. Choose another recording.")
 
 
 def attach(db, row, track_id):
@@ -417,7 +454,6 @@ def attach(db, row, track_id):
     if db.execute('SELECT 1 FROM playlist_tracks WHERE playlist_id=? AND track_id=?', (pid,track_id)).fetchone():
         if db.execute('SELECT 1 FROM list_slots WHERE playlist_id=? AND track_id=?', (pid,track_id)).fetchone():
             # A single saved recording cannot stand in for two different entries.
-            db.execute('UPDATE list_slots SET job_id=NULL WHERE playlist_id=? AND slot=?', (pid,slot))
             return False
     else:
         pos = db.execute("""SELECT p.position FROM list_slots s JOIN playlist_tracks p
@@ -439,45 +475,76 @@ def drop_pending(db, pid, deleting=False):
         (SELECT job_id FROM list_slots WHERE playlist_id=?)""", (pid,)).rowcount
 
 
+def reference(db, job_id):
+    row = db.execute("""SELECT title,artist,duration,ref FROM list_slots WHERE job_id=?
+                        UNION ALL SELECT title,artist,duration,ref FROM spotify_targets WHERE job_id=? LIMIT 1""",
+                     (job_id,job_id)).fetchone()
+    return dict(row) if row else None
+
+
+def video_option(row, hit):
+    """A video can have an intro. Keep it manual and require both song and artist evidence."""
+    if (hit.get('youtube_type') != 'Video' or hit.get('importable') is not False
+            or not hit.get('duration') or hit['duration'] > 3600 or not hit.get('artist')):
+        return False
+    if row['duration'] and abs(hit['duration'] - row['duration']) > 30:
+        return False
+    caption = re.sub(r'\s*[\[(]?(?:official (?:music )?video|music video|lyrics?|lyrical|visuali[sz]er|hd|4k)[\])]?\s*$',
+                     '', hit['title'], flags=re.I).strip()
+    if not caption or recordings.excluded(caption,requested_versions(row)):
+        return False
+    return recordings.video_matcher(caption,hit['artist'])(dict(row))
+
+
+def review_choices(row, hits):
+    """Never fill a review with unrelated provider results, including on retry."""
+    ranked = []
+    for hit in hits:
+        video = hit.get('importable') is False
+        if video:
+            if not video_option(row,hit):
+                continue
+        elif not fits(row,hit,strict=True):
+            continue
+        gap = abs(hit['duration'] - row['duration']) if row['duration'] else 0
+        variant = identity(hit['title'],hit['artist']) != identity(row['title'],row['artist'])
+        ranked.append(((video, variant, gap, hit.get('kind') != 'Release audio'),hit))
+    unique = {}
+    for _,hit in sorted(ranked,key=lambda pair: pair[0]):
+        unique.setdefault(hit['url'],hit)
+    return list(unique.values())
+
+
 def auto_candidates(row):
     artist = row['artist'].split(', ')[0][:70]
     query = (artist + ' ' + row['title'])[:160]
     choices = importer.studio_search(query, lambda hit: fits(row, hit, strict=True),
                                      versions=requested_versions(row))
-    candidates = [item for item in choices if fits(row, item, strict=True)]
+    choices = review_choices(row,choices)
+    candidates = [hit for hit in choices if hit.get('importable') is not False]
     if not candidates and row['duration'] and row['ref']:
-        # Some artists publish a track under their own name without a Topic feed.
-        # Never auto-select a generic upload or a music video.
-        brief = row['title'].split(' (')[0] + ' ' + row['artist'].replace(', ', ' ')
+        # Use all credits on the second pass. Keep named versions intact.
+        brief = name_for_match(row) + ' ' + row['artist'].replace(', ', ' ')
         try:
-            browse = importer.search(brief[:160],mode='youtube')
+            browse = importer.search(brief[:160],mode='youtube',versions=requested_versions(row))
         except importer.ImportFailure:
             browse = []
-        seen = {item['url'] for item in choices}
-        alternatives = []
         for item in browse:
-            if item['url'] in seen or item.get('youtube_type') != 'Video':
+            if item.get('youtube_type') != 'Video':
                 continue
-            seen.add(item['url'])
-            if (item.get('channel_is_verified') and abs(row['duration']-item['duration']) <= 2
+            if (item.get('importable') and fits(row,item,strict=True)):
+                candidates.append(item)
+            elif (item.get('channel_is_verified') and abs(row['duration']-item['duration']) <= 2
                     and identity('',item['artist'])[1] == identity('',row['artist'])[1]
                     and fits(row,item,strict=True)):
                 candidates.append(dict(item, verified_upload=True))
-            elif abs(row['duration']-item['duration']) <= 5 and recordings.key(
-                    row['title'].split(' (')[0]) in recordings.key(item['title']):
-                alternatives.append(item)
-        choices = candidates + alternatives[:4] + choices
-    if row['duration']:
-        candidates.sort(key=lambda item: (
-            identity(item['title'], item['artist']) != identity(row['title'], row['artist']),
-            item.get('kind') not in ('Release audio', 'Audio to verify'),
-            abs(item['duration'] - row['duration']),
-        ))
-    elif len(candidates) != 1:
-        # Pasted lists may supply no length. Keep the choice when versions
-        # cannot be distinguished from title and artist alone.
+        choices = review_choices(row, browse)
+        eligible = {item['url']:item for item in candidates}
+        candidates = [eligible[item['url']] for item in choices if item['url'] in eligible]
+    if not row['duration'] and len(candidates) != 1:
+        # Without a duration, multiple editions need a manual choice.
         candidates = []
-    return choices, candidates[:3]
+    return choices[:8], candidates[:3]
 
 
 def load_lists(path):
@@ -584,6 +651,10 @@ def register(app, store, body, text_field):
                            [(nonce,i,r['title'],r['artist'],r['duration'],r['ref'],r['track_id']) for i,r in enumerate(rows)])
             db.executemany('INSERT INTO playlist_tracks VALUES (?,?,?)',
                            [(nonce,r['track_id'],i) for i,r in enumerate(rows) if r['track_id']])
+            if data.get('find_missing') is True:
+                for row in db.execute('SELECT * FROM list_slots WHERE playlist_id=? AND track_id IS NULL ORDER BY slot',
+                                      (nonce,)).fetchall():
+                    enqueue(db,row)
         return jsonify(id=nonce), 201
 
     @app.get('/api/playlist-copies/<pid>')
@@ -667,6 +738,9 @@ def register(app, store, body, text_field):
                 abort(400,'Select a recording from the search results.')
             existing = store.saved_source(db,url)
             if existing:
+                saved = db.execute('SELECT * FROM tracks WHERE id=?',(existing['id'],)).fetchone()
+                if data.get('video_audio') is not True and not fits(row,saved):
+                    abort(409,'That saved recording does not match this song.')
                 if not attach(db,row,existing['id']):
                     abort(409,'That recording is already used for another song.')
                 return jsonify(track_id=existing['id'])

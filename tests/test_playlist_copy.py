@@ -297,6 +297,84 @@ class SpotifyAutomaticImport(unittest.TestCase):
         self.assertEqual(len(self.client.get('/api/library').json['tracks']), 3)
 
 
+    def test_spotify_review_preserved_and_wrong_manual_audio_rejected(self):
+        with patch.object(copies,'read_track',return_value=self.expected) as read, \
+                patch.object(importer,'search',return_value=[result(title='Day')]), \
+                patch.object(importer,'music_search',return_value=[]):
+            job = self.post('import',url=self.track_url).json['id']
+            self.store.process_one()
+            self.assertEqual(self.jobs()[0]['candidates'],[])
+            self.assertEqual(self.jobs()[0]['target'],self.expected)
+            self.assertEqual(self.post('jobs/'+job+'/retry').status_code,200)
+            self.store.process_one()
+            read.assert_called_once()
+        self.app=create_app(Path(self.tmp.name)/'library')
+        self.store=self.app.extensions['store']
+        self.client=self.app.test_client()
+        self.assertEqual(self.jobs()[0]['target'],self.expected)
+        self.assertEqual(self.post('jobs/'+job+'/match',url=URL).status_code,200)
+        with patch.object(importer,'download',return_value=(None,result(title='Different'))):
+            self.store.process_one()
+        self.assertEqual(self.jobs()[0]['status'],'failed')
+        self.assertEqual(self.jobs()[0]['target'],self.expected)
+        self.assertFalse(self.client.get('/api/library').json['tracks'])
+
+    def test_review_search_filters_and_falls_back_without_replacing_target(self):
+        video = result(title='Nova - Night (Official Music Video)',artist='NovaVEVO',
+                       duration=199,importable=False,youtube_type='Video',url=URL[:-1]+'2')
+        wrong = [result(title='Day'),result(artist='Other'),result(duration=190),
+                 result(title='Night (Remix)'),dict(video,title='Nova - Nightfall (Music Video)')]
+        with patch.object(importer,'search',return_value=wrong+[video]), \
+                patch.object(importer,'music_search',return_value=[result(),result(),*wrong]):
+            hits = self.post('search',query='Nova',match_track=self.expected).json['results']
+            self.assertEqual(hits,[result(),video])
+        with patch.object(importer,'search',return_value=[result()]+wrong), \
+                patch.object(importer,'music_search',return_value=[]):
+            hits=self.post('search',query='Day',match_track=self.expected,studio_only=True,
+                           selected_video=dict(title='Nova - Day',artist='Nova')).json['results']
+            self.assertEqual(hits,[])
+        self.assertFalse(self.jobs())
+
+    def test_preview_opt_in_only_queues_missing_songs_once(self):
+        song=Path(self.tmp.name)/'old.mp3'
+        song.write_bytes(b'seed')
+        tid=self.store.add_track(song,dict(title='Night',artist='Nova',duration=180))
+        data=self.post('playlist-copies/preview',text='Nova - Night\nNova - Day\nNova - Day').json
+        for _ in range(2):
+            pid=self.post('playlist-copies',preview=data['preview'],name='Mix',find_missing=True).json['id']
+        rows=self.client.get('/api/playlist-copies/'+pid).json['items']
+        self.assertEqual([x['track_id'] for x in rows],[tid,None])
+        self.assertEqual(len(self.jobs()),1)
+        self.assertEqual(rows[1]['status'],'queued')
+        self.assertEqual(self.post('playlist-copies/'+pid,action='stop').json['stopped'],1)
+        self.assertEqual(self.jobs(),[])
+
+    def test_playlist_manual_choice_revalidates_final_metadata(self):
+        preview=self.post('playlist-copies/preview',text='Nova - Night').json['preview']
+        pid=self.post('playlist-copies',preview=preview,name='List').json['id']
+        self.post('playlist-copies/'+pid,action='pick',slot=0,url=URL)
+        with patch.object(importer,'download',return_value=(None,result(artist='Wrong'))):
+            self.store.process_one()
+        row=self.client.get('/api/playlist-copies/'+pid).json['items'][0]
+        self.assertIsNone(row['track_id'])
+        self.assertEqual(row['status'],'failed')
+        self.assertEqual(self.jobs()[0]['target']['title'],'Night')
+
+    def test_csv_duration_and_track_reference_are_preserved(self):
+        entry='spotify:track:'+TID+',Night,Nova; Star,180040'
+        data=copies.pasted('Track URI,Track Name,Artist Name(s),Duration (ms)\n'+entry+'\n'+entry)
+        self.assertEqual(data['items'],[copies.song('Night','Nova, Star',180.04,TID)])
+        self.assertEqual(data['duplicates'],1)
+
+    def test_variant_credit_and_language_checks(self):
+        target=copies.song('Night (feat. Star)','Nova, Star',180,TID)
+        self.assertTrue(copies.fits(target,result(title='Nova - Night ft. Star (Official Audio)'),strict=True))
+        self.assertFalse(copies.fits(target,result(title='Night (feat. Moon)',artist='Nova, Star'),strict=True))
+        self.assertFalse(copies.fits(self.expected,result(artist='Nova, Guest'),strict=True))
+        self.assertFalse(copies.fits(copies.song('दिल','Nova',180),result(title='दाल'),strict=True))
+        self.assertTrue(copies.fits(copies.song('Café','Nova',180),result(title='Cafe'),strict=True))
+
+
 class MatchingRegression(unittest.TestCase):
     def test_named_versions_and_credit_variants(self):
         for title, artist, match, credit in [

@@ -1,6 +1,12 @@
-# Muso Android 13.4.1
+# Muso Android 13.5.0
 
 This APK bundles the existing Muso interface and Flask library logic in the app with Chaquopy. Requests run in process: **no Termux, localhost server, port, shell or separate installation is required**. Native Media3 ExoPlayer and a MediaSessionService own audio playback, the queue, media notification, Bluetooth transport, audio focus, headphones disconnect handling, sleep timers and listening counts. Closing/recreating the screen does not own or stop music.
+
+## Spotify imports in 13.5.0
+
+Check **Find and save missing songs** on a new playlist preview to start searching as soon as you copy it. Leave it off to copy the list first. The progress bar shows how many songs are available. **Stop queued** leaves the current song running and keeps completed imports. Spotify CSV exports can include a track URI and duration in milliseconds.
+
+Muso keeps the requested title, artists and duration for retries and manual searches. A studio recording must match the song and, when available, be within five seconds of the requested length. If the release cannot be verified, you can review matching videos. **Save video audio** explicitly selects that soundtrack and can include an intro or dialogue. **Choose from library** lets you assign your own recording.
 
 ## Online search in 13.4.1
 
