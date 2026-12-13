@@ -130,3 +130,9 @@
 .studio-heading {display:block;margin:8px 0 12px}
 .paste-match .exact-video {display:flex;align-items:center;gap:10px;color:var(--muted);font-size:13px;line-height:1.4;margin-top:10px}
 .paste-match .exact-video input {width:20px;height:20px;flex:none;accent-color:var(--accent)}
+
+.local-lists:empty {display:none}
+.local-lists {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.local-lists > small {grid-column:1/-1}
+.local-lists .copy-local {background:var(--tint);border-radius:15px;padding:12px;color:var(--accent)}
+.local-lists .copy-local strong {font-size:14px;margin-bottom:4px}

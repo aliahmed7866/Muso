@@ -258,23 +258,91 @@ def pasted(text):
 
 identity = recordings.recording_identity
 
+def requested_versions(row):
+    """A named live take or remix is intentional only for a timed playlist entry."""
+    if not row['duration']:
+        return ()
+    return tuple(name for name in ('allow_live','allow_remixes')
+                 if recordings.VERSIONS[name].search(row['title']))
+
+
+def credit_keys(text):
+    return [identity('', part)[1] for part in text.split(', ') if part.strip()]
+
+
+def name_for_match(item):
+    title = item['title']
+    # Do not strip arbitrary subtitles. Only collapse known catalogue fields.
+    title = re.sub(r'''(?ix)(?:\s*[\[(]|\s+[-–—]\s+)from\s+["“][^"”]+["”](?:\s+soundtrack)?[)\]]?\s*$''', '', title)
+    label = re.search(r'\s*[\[(](?:with\s+)?([^()\[\]]+)[)\]]\s*$',title,re.I)
+    if label:
+        names = credit_keys(item['artist'])
+        parts = [identity('',s)[1] for s in re.split(r'\s+(?:x|&|and)\s+|,\s+', label[1], flags=re.I)]
+        if len(names)>1 and all(s in names for s in parts) and any(s in names[1:] for s in parts):
+            title = title[:label.start()]
+    return title
+
+
 def fits(row, candidate, strict=False):
     duration = candidate['duration'] or 0
-    if strict and (not duration or recordings.excluded(candidate['title'])):
+    timed = bool(row['duration'] and duration)
+    if strict and (not duration or recordings.excluded(candidate['title'], requested_versions(row))):
         return False
-    if row['duration'] and duration and abs(row['duration'] - duration) > 5:
+    gap = abs(row['duration'] - duration) if timed else 0
+    if gap > 5:
         return False
-    target = identity(row['title'], row['artist'])
-    if not all(target):
+    target, lead = identity(row['title'], row['artist'])
+    actual, credit = identity(candidate['title'], candidate['artist'])
+    if not all((target, lead, actual, credit)):
         return False
-    actual = identity(candidate['title'], candidate['artist'])
-    if actual == target:
+    if not timed:
+        return (target, lead) == (actual, credit)
+
+    artists = credit_keys(row['artist'])
+    credits = credit_keys(candidate['artist'])
+    shared = set(artists[1:]) & set(credits)
+    if lead != credit:
+        # Reordered credits, or a shortened name supported by a second
+        # independently matching artist and a nearly identical duration.
+        partial = any(len(short) >= 4 and (long.startswith(short) or long.endswith(short))
+                      for short,long in ((lead,credit),(credit,lead)))
+        reordered = lead in credits and any(
+            min(len(a),len(b)) >= 8 and abs(len(a)-len(b)) == 1
+            and any(long[:i]+long[i+1:] == short for i in range(len(long)))
+            for a in artists[1:] for b in credits if b != lead
+            for short,long in [sorted((a,b),key=len)])
+        if not (gap <= 2 and (reordered or (shared and (lead in credits or partial)))):
+            return False
+
+    # A solo track and its guest edition can have identical runtimes.
+    # Require named guests to appear in the title or the actual credits.
+    guest = recordings.guest_credit(candidate['title'])
+    if guest and len(artists)==1 and not recordings.guest_credit(row['title']):
+        return False
+    note = recordings.guest_credit(row['title'])
+    if note and guest and note != guest and not shared:
+        return False
+    if note and not guest and not shared and len(artists)>1:
+        if gap > 1 or not recordings.AUDIO.search(candidate['title']):
+            return False
+
+    target = identity(name_for_match(row),row['artist'])[0]
+    actual = identity(name_for_match(candidate),candidate['artist'])[0]
+    if not target or not actual:
+        return False
+    if target == actual:
         return True
-    # Spotify sometimes omits the remaster label. Require both lengths and
-    # preserve an edition that the listener explicitly requested.
-    plain = identity(row['title'], row['artist'], ignore_remaster=True)
-    return bool(row['duration'] and duration and plain == target and
-                plain == identity(candidate['title'], candidate['artist'], ignore_remaster=True))
+    # A two-part title may be published under just the first name.
+    # Require two credits and guard the second half against edition markers.
+    parts = re.split(r'\s*[-–—|]\s*',row['title'],maxsplit=1)
+    if (len(parts)==2 and len(actual)>=10 and gap<=2 and shared
+            and len(parts[1].split()) >= 3 and not recordings.excluded(row['title'])
+            and not re.search(r'\b(?:edit|mix|version|remaster\w*|lofi|acoustic|narration|instrumental)\b',parts[1],re.I)
+            and identity(parts[0],row['artist'])[0]==actual):
+        return True
+    plain = identity(row['title'], row['artist'], ignore_remaster=True)[0]
+    other = identity(candidate['title'], candidate['artist'], ignore_remaster=True)[0]
+    return bool(plain and plain == other and (plain == target or (gap <= 2 and actual == other)))
 
 
 def spotify_source(row):
@@ -288,6 +356,8 @@ def library_index(db):
     ):
         name = identity(candidate['title'], candidate['artist'], ignore_remaster=True)
         index.setdefault(name, []).append(candidate)
+        if candidate['duration']:
+            index.setdefault(int(candidate['duration']), []).append(candidate)
     return index
 
 
@@ -298,8 +368,11 @@ def library_match(db, row, index):
         if existing:
             return existing[0]
     name = identity(row['title'], row['artist'], ignore_remaster=True)
-    candidates = [item for item in index.get(name, []) if fits(row, item)
-                  and (not row['duration'] or item['duration'])]
+    pool = index.get(name, [])
+    if row['duration']:
+        second = int(row['duration'])
+        pool = [item for t in range(second-5,second+6) for item in index.get(t, [])]
+    candidates = [item for item in pool if fits(row, item)]
     if len(candidates) == 1:
         return candidates[0]['id']
     if candidates and row['duration']:
@@ -369,8 +442,31 @@ def drop_pending(db, pid, deleting=False):
 def auto_candidates(row):
     artist = row['artist'].split(', ')[0][:70]
     query = (artist + ' ' + row['title'])[:160]
-    choices = importer.studio_search(query, lambda hit: fits(row, hit, strict=True))
+    choices = importer.studio_search(query, lambda hit: fits(row, hit, strict=True),
+                                     versions=requested_versions(row))
     candidates = [item for item in choices if fits(row, item, strict=True)]
+    if not candidates and row['duration'] and row['ref']:
+        # Some artists publish a track under their own name without a Topic feed.
+        # Never auto-select a generic upload or a music video.
+        brief = row['title'].split(' (')[0] + ' ' + row['artist'].replace(', ', ' ')
+        try:
+            browse = importer.search(brief[:160],mode='youtube')
+        except importer.ImportFailure:
+            browse = []
+        seen = {item['url'] for item in choices}
+        alternatives = []
+        for item in browse:
+            if item['url'] in seen or item.get('youtube_type') != 'Video':
+                continue
+            seen.add(item['url'])
+            if (item.get('channel_is_verified') and abs(row['duration']-item['duration']) <= 2
+                    and identity('',item['artist'])[1] == identity('',row['artist'])[1]
+                    and fits(row,item,strict=True)):
+                candidates.append(dict(item, verified_upload=True))
+            elif abs(row['duration']-item['duration']) <= 5 and recordings.key(
+                    row['title'].split(' (')[0]) in recordings.key(item['title']):
+                alternatives.append(item)
+        choices = candidates + alternatives[:4] + choices
     if row['duration']:
         candidates.sort(key=lambda item: (
             identity(item['title'], item['artist']) != identity(row['title'], row['artist']),
@@ -384,14 +480,61 @@ def auto_candidates(row):
     return choices, candidates[:3]
 
 
+def load_lists(path):
+    result = {}
+    try:
+        if path.stat().st_size > MAX_BYTES:
+            return result
+        for card in json.loads(path.read_text(encoding='utf-8')):
+            source = public_url(card['source'], short=False)
+            rows = [song(r['title'], r['artist'], r['duration'], r['ref']) for r in card['items']]
+            if rows and all(r['ref'] and r['duration'] for r in rows):
+                result[source] = snapshot(card['name'], source, rows)
+    except (ValueError, TypeError, KeyError, OSError):
+        return {}
+    return result
+
+
+def extension(db, pid, info):
+    # Add an unseen tail only if every old slot still matches the same position.
+    # Never rebuild, overwrite or reinstate songs removed by the listener.
+    if not pid or not info['source']:
+        return []
+    current = db.execute('SELECT slot,ref FROM list_slots WHERE playlist_id=? ORDER BY slot', (pid,)).fetchall()
+    rows = info['items']
+    if not current or len(rows) <= len(current) or any(
+            slot != i or not ref or rows[i]['ref'] != ref for i, (slot,ref) in enumerate(current)):
+        return []
+    return rows[len(current):]
+
+
 def register(app, store, body, text_field):
     import threading
     previews, lock = {}, threading.Lock()
 
+    @app.get('/api/playlist-copies/saved')
+    def saved_lists():
+        return jsonify(lists=[dict(name=item['name'], source=source, count=len(item['items']))
+                              for source,item in store.saved_lists.items()])
+
     @app.post('/api/playlist-copies/preview')
     def preview():
         data = body()
-        info = pasted(text_field(data,'text',200000)) if 'text' in data else read_public(text_field(data,'url',4000))
+        if 'text' in data:
+            info = pasted(text_field(data,'text',200000))
+        elif 'saved' in data:
+            source = public_url(text_field(data,'saved',4000), short=False)
+            if source not in store.saved_lists:
+                abort(404,'This saved list is unavailable. Paste the Spotify link.')
+            info = dict(store.saved_lists[source], saved=True)
+        else:
+            info = read_public(text_field(data,'url',4000))
+            saved = store.saved_lists.get(info.get('source'))
+            if saved and info['limited'] and len(saved['items']) > len(info['items']) and all(
+                    x['ref'] == y['ref'] for x,y in zip(info['items'],saved['items'])):
+                info = dict(saved, saved=True)
+        if info.get('saved'):
+            info['items'] = [dict(row) for row in info['items']]
         if 'track' in info:
             return jsonify(info)
         with store.db() as db:
@@ -402,7 +545,9 @@ def register(app, store, body, text_field):
             while len(previews) >= 6:
                 previews.pop(next(iter(previews)))
             previews[nonce] = (time.monotonic(),info)
-        return jsonify(**info, preview=nonce, existing=existing[0] if existing else None)
+        with store.db() as db:
+            extra = len(extension(db, existing[0], info)) if existing else 0
+        return jsonify(**info, preview=nonce, existing=existing[0] if existing else None, extra=extra)
 
     @app.post('/api/playlist-copies')
     def create():
@@ -418,7 +563,19 @@ def register(app, store, body, text_field):
             existing = db.execute('SELECT playlist_id FROM list_copies WHERE source=? OR playlist_id=?',
                                   (info['source'],nonce)).fetchone()
             if existing:
-                return jsonify(id=existing[0],existing=True)
+                pid = existing[0]
+                if data.get('extend') is True:
+                    tail = extension(db,pid,info)
+                    if not tail:
+                        abort(409, 'This list changed. Preview it again.')
+                    start = len(info['items']) - len(tail)
+                    for slot, row in enumerate(tail,start):
+                        db.execute('INSERT INTO list_slots VALUES (?,?,?,?,?,?,NULL,NULL)',
+                                   (pid,slot,row['title'],row['artist'],row['duration'],row['ref']))
+                        if row.get('track_id') and db.execute('SELECT 1 FROM tracks WHERE id=?',(row['track_id'],)).fetchone():
+                            attach(db,dict(playlist_id=pid,slot=slot),row['track_id'])
+                    db.execute('UPDATE list_copies SET limited=? WHERE playlist_id=?',(int(info['limited']),pid))
+                return jsonify(id=pid,existing=True)
             rows = [dict(r) for r in info['items']]
             match_library(db, rows)
             db.execute('INSERT INTO playlists VALUES (?,?,?)',(nonce,name,time.time()))
@@ -451,7 +608,7 @@ def register(app, store, body, text_field):
                 abort(404,'This playlist no longer exists.')
             if action == 'stop':
                 return jsonify(stopped=drop_pending(db,pid))
-            if action in ('batch','rescan','retry_matches'):
+            if action in ('batch','rescan','retry_matches','save_all'):
                 if action == 'rescan':
                     rows = [dict(r) for r in db.execute("""SELECT s.* FROM list_slots s LEFT JOIN jobs j ON s.job_id=j.id
                         WHERE s.playlist_id=? AND s.track_id IS NULL AND (j.id IS NULL OR j.status IN ('failed','needs_match'))
@@ -474,9 +631,15 @@ def register(app, store, body, text_field):
                             AND j.status IN ('failed','needs_match') ORDER BY s.slot LIMIT 10)""",
                                         (time.time(), pid)).rowcount
                     return jsonify(queued=queued), 202
+                if action == 'save_all':
+                    db.execute("""UPDATE jobs SET status='queued',message='',updated=? WHERE provider='playlist'
+                        AND status IN ('failed','needs_match') AND id IN
+                        (SELECT job_id FROM list_slots WHERE playlist_id=? AND track_id IS NULL)""", (time.time(), pid))
                 rows = db.execute("""SELECT * FROM list_slots WHERE playlist_id=?
-                            AND track_id IS NULL AND job_id IS NULL ORDER BY slot LIMIT 10""", (pid,)).fetchall()
-                queued = 0
+                            AND track_id IS NULL AND job_id IS NULL ORDER BY slot LIMIT ?""",
+                                  (pid,MAX_ROWS if action=='save_all' else 10)).fetchall()
+                queued = db.execute("""SELECT COUNT(*) FROM list_slots s JOIN jobs j ON s.job_id=j.id
+                    WHERE s.playlist_id=? AND j.status='queued'""", (pid,)).fetchone()[0]
                 for row in rows:
                     enqueue(db,row)
                     queued += 1

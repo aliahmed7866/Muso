@@ -59,7 +59,7 @@ def excluded(title, versions=()):
                                       if name not in versions)
 
 
-def classify(info, versions=(), *, provider='youtube', preview=False):
+def classify(info, versions=(), *, provider='youtube', preview=False, verified_upload=False):
     title = clean(info.get('title'))
     duration = info.get('duration')
     if (not title or type(duration) not in (int, float) or not math.isfinite(duration)
@@ -84,6 +84,8 @@ def classify(info, versions=(), *, provider='youtube', preview=False):
     # expose a manual check. Download preflight still requires full evidence.
     if preview and info.get('channel_is_verified') is True and description.casefold().startswith('provided to youtube by '):
         return 'Audio to verify'
+    if verified_upload and channel and info.get('channel_is_verified') is True:
+        return 'Verified artist upload'
     # An "official" title alone is weak evidence, especially from reupload channels.
     if AUDIO.search(title) and channel:
         artist = key(re.sub(r'(?:vevo|official|music)$', '', channel, flags=re.I)) or key(channel)
@@ -91,6 +93,11 @@ def classify(info, versions=(), *, provider='youtube', preview=False):
                 or (artist and artist == key(info.get('artist')))):
             return 'Official audio'
     return None
+
+
+def guest_credit(title):
+    match = re.search(r'[\[(](?:feat\.?|ft\.?|featuring|with)\s+([^)\]]+)[\])]\s*$',title,re.I)
+    return key(match[1]) if match else ''
 
 
 def recording_identity(title, artist, *, ignore_remaster=False, primary_only=True):

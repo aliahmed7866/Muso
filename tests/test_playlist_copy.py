@@ -295,3 +295,53 @@ class SpotifyAutomaticImport(unittest.TestCase):
             search.assert_not_called()
         self.assertEqual(self.jobs()[0]['track_id'], first)
         self.assertEqual(len(self.client.get('/api/library').json['tracks']), 3)
+
+
+class MatchingRegression(unittest.TestCase):
+    def test_named_versions_and_credit_variants(self):
+        for title, artist, match, credit in [
+            ('Night (with Star)','Nova, Star','Night (feat. Star)','Nova'),
+            ('Night','Nova, Star','Night (From "Movie")','Nova, Star'),
+            ('Night - Live','Nova','Night (Live)','Nova'),
+            ('Night - North Remix','Nova','Night (North Remix)','Nova'),
+            ('Night','Nova, Star','Night','Other, Nova, Star'),
+        ]:
+            with self.subTest(title=title):
+                self.assertTrue(copies.fits(copies.song(title,artist,180),
+                                result(title=match,artist=credit),strict=True))
+        solo = copies.song('Day','Singer',170)
+        guest = copies.song('Day (feat. Guest)','Singer, Guest',170)
+        other = result(title='Day (feat. Guest)',artist='Singer',duration=170)
+        self.assertFalse(copies.fits(solo, other, strict=True))
+        self.assertTrue(copies.fits(guest,other,strict=True))
+        self.assertFalse(copies.fits(guest,dict(other,title='Day'),strict=True))
+        for title in ['Daylight','The Day','Day (Cover)','Day (Remix)','Day (Live)','Day (Lyrics)']:
+            self.assertFalse(copies.fits(solo,dict(other,title=title),strict=True))
+
+    def test_catalogue_credits_can_correct_same_url_without_duplication(self):
+        row = copies.song('Night','Nova, Star',180,TID)
+        with patch.object(importer,'search',return_value=[result(artist='Label')]), \
+                patch.object(importer,'music_search',return_value=[result(artist='Nova, Star')]):
+            choices,hits = copies.auto_candidates(row)
+        self.assertEqual(choices,hits)
+        self.assertEqual([x['url'] for x in hits],[URL])
+
+    def test_saved_list_extends_existing_prefix_then_queues_all(self):
+        with tempfile.TemporaryDirectory() as root:
+            app=create_app(root)
+            store=app.extensions['store']
+            client=app.test_client()
+            def post(path,**data):
+                return client.post('/api/playlist-copies'+path,json=data,headers={'X-Muso-Token':store.token}).json
+            rows=[copies.song('Song '+str(i),'Nova',180,str(i).zfill(22)) for i in range(14)]
+            store.saved_lists[LINK]=copies.snapshot('List',LINK,rows)
+            with patch.object(copies,'read_public',return_value=copies.snapshot('List',LINK,rows[:10])):
+                info=post('/preview',url=LINK)
+                pid=post('',preview=info['preview'],name='Keep name')['id']
+            data=post('/preview',saved=LINK)
+            self.assertEqual(data['extra'],4)
+            self.assertEqual(post('',name='New name',preview=data['preview'],extend=True)['id'],pid)
+            self.assertEqual(post('/'+pid,action='save_all'),dict(queued=14))
+            self.assertEqual(post('/'+pid,action='stop'),dict(stopped=14))
+            self.assertEqual(client.get('/api/playlist-copies/'+pid).json['name'],'Keep name')
+            self.assertEqual(post('/preview',saved=LINK)['extra'],0)

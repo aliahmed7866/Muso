@@ -32,6 +32,11 @@ def start(root, assets, worker=True):
     _web.static_folder = str(Path(assets) / 'static')
     _store = _web.extensions['store']
     import taste
+    # Optional, personal-build playlist snapshots contain metadata only.
+    cards = Path(assets) / 'playlist-lists.json'
+    if cards.is_file() and not (Path(assets) / 'starter.flag').exists():
+        import playlist_copy
+        _store.saved_lists = playlist_copy.load_lists(cards)
     _store.starter_enabled = True  # Both editions support onboarding on an empty installation.
     _store.sound = None if (Path(assets) / 'starter.flag').is_file() else taste.load(assets, root)
     # Discovery remains opt-in on a fresh Android install, avoiding unexpected downloads.

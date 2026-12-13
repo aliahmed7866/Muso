@@ -28,7 +28,7 @@ function sourceCredit(data) {
     footer.append(link);
   }
   if (skipped.length) footer.append(node('small',skipped.join(' · ')));
-  if (data.source) footer.append(node('small',data.limited
+  if (data.source) footer.append(node('small',data.saved ? 'Saved track list · Spotify may have changed since this copy.' : data.limited
     ? 'Spotify may only show part of this playlist. Check the count or paste the full list.'
     : 'Only songs in the public preview are included.'));
   return footer;
@@ -85,6 +85,19 @@ function copyPlaylist(value = '', start = false) {
     entry.oninput();
     entry.onkeydown = e => { if (!asText && e.key === 'Enter' && !e.isComposing) preview.click(); };
     shell.replaceChildren(mode,description,entry);
+    if (!asText) {
+      const picks=node('div',undefined,'local-lists');
+      shell.append(picks);
+      api('playlist-copies/saved').then(({lists})=>{
+        if (!picks.isConnected || !lists?.length) return;
+        picks.append(node('small','Saved Spotify lists'));
+        for (const list of lists) {
+          const open=button('',()=>load(list.source,false,true),'copy-local');
+          open.append(node('strong',list.name),node('small',list.count+' songs'));
+          picks.append(open);
+        }
+      }).catch(()=>{});
+    }
     if (error) {
       const hint = node('p',error,'copy-error');
       hint.setAttribute('role','alert'); shell.append(hint);
@@ -93,13 +106,13 @@ function copyPlaylist(value = '', start = false) {
     shell.append(preview,node('small','Copies the song list only. You choose which recordings to save.','muted'));
     dialog.scrollTop = 0;
   }
-  async function load(raw, asText) {
+  async function load(raw, asText, saved=false) {
     if (!raw) return;
     const revision = ++sequence;
     shell.replaceChildren(node('p',asText ? 'Checking your list…' : 'Reading public playlist…'),
       node('progress'),button('Cancel',() => editor(asText),'quiet'));
     try {
-      const data = await api('playlist-copies/preview','POST',asText ? {text:raw}:{url:raw});
+      const data = await api('playlist-copies/preview','POST',asText ? {text:raw}:saved ? {saved:raw}:{url:raw});
       if (!present() || revision !== sequence) return;
       if (data.track) {
         const saveTrack=button('Find & save song',()=>importLink(data.track),'primary');
@@ -122,12 +135,12 @@ function copyPlaylist(value = '', start = false) {
         more.hidden = shown===items.length;
       }
       renderMore();
-      const save = button(data.existing ? 'Open playlist':'Copy playlist',async () => {
+      const save = button(data.extra ? 'Add '+data.extra+' songs' : data.existing ? 'Open playlist':'Copy playlist',async () => {
         if (save.disabled) return;
         save.disabled = true;
         try {
-          const result = data.existing ? {id:data.existing} :
-            await api('playlist-copies','POST',{name:name.value.trim(),preview:data.preview});
+          const result = data.existing && !data.extra ? {id:data.existing} :
+            await api('playlist-copies','POST',{name:name.value.trim(),preview:data.preview,extend:!!data.extra});
           if (!present()) return;
           dialog.close();
           await refresh({prune:false});
@@ -137,7 +150,7 @@ function copyPlaylist(value = '', start = false) {
       name.oninput=()=>{save.disabled=!name.value.trim();};
       const actions = node('div',undefined,'copy-footer');
       actions.append(button('Back',()=>editor(asText),'quiet'),save);
-      shell.replaceChildren(summary, data.existing ? node('small','You already copied this playlist. Your edits are safe.') : name,
+      shell.replaceChildren(summary, data.existing ? node('small',data.extra ? 'Append the missing songs without changing your edits.' : 'You already copied this playlist. Your edits are safe.') : name,
         sourceCredit(data),list,more,actions);
       dialog.scrollTop = 0;
     } catch (error) {
@@ -233,19 +246,24 @@ async function copyDetails(pid,position = 0) {
       if (active.length) {
         commands.append(button('Stop queued',()=>update('stop'),'quiet'),
           node('small',active.length+' in progress'));
+      } else if (waiting.length + review.length > 10) {
+        const all=button('Find & save all '+(waiting.length+review.length),()=>update('save_all'),'primary');
+        all.prepend(icon('download'));
+        commands.append(all);
+        if (waiting.length) commands.append(button('Next '+Math.min(10,waiting.length),()=>update('batch'),'quiet'));
       } else if (waiting.length) {
         const total=Math.min(10,waiting.length);
         const batch=button('Find & save '+(total===1?'1 song':'next '+total),()=>update('batch'),'primary');
         batch.prepend(icon('download'));
         commands.append(batch);
       }
-      if (!active.length && review.length) {
+      if (!active.length && review.length && waiting.length + review.length <= 10) {
         commands.append(button('Retry automatic matches',()=>update('retry_matches'),'quiet'));
       }
       if (!active.length && missing.length) commands.append(button('Check library',()=>update('rescan'),'quiet'));
       if (commands.childElementCount) shell.append(commands);
       if (missing.length) shell.append(node('small', active.length ? 'Keep Muso open. Saved songs are ready to play.'
-        : waiting.length ? 'Automatically save clear studio matches from YouTube. Tap Find to choose a recording yourself.'
+        : waiting.length ? 'Saves matching YouTube releases, including versions named on the list. Use Wi-Fi for large imports.'
         : 'These songs need your choice. Tap Review to find a recording.','muted'));
       if (message) shell.append(node('small',message,'copy-confirm'));
       if (missing.length && count) {

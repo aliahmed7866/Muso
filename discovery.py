@@ -64,6 +64,8 @@ def same_recording(db, metadata):
         existing_album = key(row['album'])
         if album and existing_album and album != existing_album:
             continue
+        if recordings.guest_credit(row['title']) != recordings.guest_credit(title):
+            continue
         if recordings.recording_identity(row['title'], row['artist'], primary_only=False) == wanted:
             return row
 

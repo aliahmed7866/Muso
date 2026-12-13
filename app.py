@@ -119,6 +119,7 @@ class Store:
         self.discovery_cache = {}
         self.sound = None
         self.starter_enabled = False
+        self.saved_lists = {}
         self.starter_attempts = (None, set())
         with self.db() as db:
             db.executescript(SCHEMA)
@@ -340,7 +341,11 @@ class Store:
             self.update_job(job['id'], message='Checking the recording and saving audio…')
             shutil.rmtree(folder, ignore_errors=True)
             try:
-                path, metadata = importer.download(url, folder, expected=verify)
+                versions = playlist_copy.requested_versions(row)
+                options = {'versions':versions} if versions else {}
+                if candidate.get('verified_upload'):
+                    options['verified_upload'] = True
+                path, metadata = importer.download(url, folder, expected=verify, **options)
                 verify(metadata)
             except importer.ImportFailure as exc:
                 last_error = exc
@@ -354,7 +359,7 @@ class Store:
         message = ('Could not verify or save a matching recording. Choose a source or search again.'
                    if candidates else 'No studio recording matched closely enough. Choose a source or search again.')
         if last_error:
-            message = str(last_error)[:500] + ' Try another recording.'
+            message = str(last_error)[:500]
         self.update_job(job['id'], status='needs_match', candidates=json.dumps(choices),
                         selected_url=None, message=message)
 
