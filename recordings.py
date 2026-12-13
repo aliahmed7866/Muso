@@ -141,6 +141,58 @@ def song_fields(info):
     return title.strip() or 'Untitled', artist or 'Unknown artist'
 
 
+def video_matcher(title, channel):
+    """Compare a selected video with a studio row, independently of search rank."""
+    def song(value):
+        value = re.sub(r'''(?ix)\s*(?:[\[(]|[-–—]\s+)from\s+["“][^"”]+["”][\])]?\s*$''', '', value)
+        value = re.sub(r'\s+(?:ft\.?|feat\.?|featuring)\s+.+$', '', value, flags=re.I)
+        return recording_identity(value, '', ignore_remaster=True)[0]
+
+    def credits(value):
+        names = re.split(r'\s+(?:&|x|feat\.?|ft\.?|featuring|and)\s+|,\s*', value, flags=re.I)
+        return {recording_identity('', name)[1] for name in [value, *names]} - {''}
+
+    def identities(caption, uploader):
+        sections = [p.strip() for p in clean(caption).split('|') if p.strip()]
+        if not sections:
+            return []
+        artist = credits(uploader)
+        head = sections[0]
+        parts = re.split(r'\s+[-–—·]\s+', head)
+        if len(parts) > 1:
+            if artist & credits(parts[-1]):
+                return [(song(' - '.join(parts[:-1])), credits(parts[-1]))]
+            # Keep multi-part song names intact after an artist prefix.
+            pairs = [(song(' - '.join(parts[1:])), credits(parts[0]))]
+            if not artist & credits(parts[0]):
+                pairs.append((song(head), artist))
+                pairs.append((song(' - '.join(parts[:-1])), credits(parts[-1])))
+            return pairs
+        if len(sections) == 1:
+            return [(song(head), artist)]
+        if artist & credits(head):
+            return [(song(sections[1]), artist)]
+        # Label uploads often use "Song | Film | Singer | Label".
+        names = set().union(*(credits(p) for p in sections[1:]))
+        pairs = [(song(head), names | artist)]
+        if len(sections) == 2 and not artist & names:
+            pairs.append((song(sections[1]), credits(head)))
+        return pairs
+
+    targets = identities(title, channel)
+
+    def matches(hit):
+        # Video intros and credits can change the runtime substantially.
+        candidate, artist = song_fields(hit)
+        for name, performers in identities(candidate, artist):
+            for target, expected in targets:
+                if target and name == target and (not expected or expected & performers):
+                    return True
+        return False
+
+    return matches
+
+
 def search_query(query):
     return query if re.search(r'\bofficial audio\b', query, re.I) else query + ' official audio'
 

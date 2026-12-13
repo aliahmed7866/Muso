@@ -34,6 +34,59 @@ class SearchTests(unittest.TestCase):
             time.sleep(.01)
         self.fail('Search worker never finished')
 
+    def test_find_audio_filters_primary_and_catalogue_by_selected_song(self):
+        selected = dict(title='North – Café Lights', artist='NorthVEVO')
+        payload = dict(query='North', studio_only=True, selected_video=selected)
+        wrong = [dict(title=t, artist=a, url=str(i), duration=190) for i,(t,a) in enumerate([
+            ('Other Song','North - Topic'), ('Cafe Lights','South'), ('Cafe Lights Out','North'),
+            ('Lights Cafe','North'), ('North','Cafe Lights'), ('Cafe Lights (Part II)','North')])]
+        right = dict(title='Cafe Lights (feat. Moon)', artist='North - Topic', url='ok', duration=180)
+        with patch('importer.search',return_value=wrong.copy()), patch('importer.music_search',return_value=wrong+[right]) as extra:
+            task = self.client.post('/api/search/tasks',headers=self.headers,json=payload)
+            self.assertEqual(self.done(task.json['id']),dict(status='done',results=[right]))
+            extra.assert_called_once()
+        with patch('importer.search',return_value=wrong+[right]), patch('importer.music_search') as extra:
+            self.assertEqual(self.client.post('/api/search',headers=self.headers,json=payload).json['results'],[right])
+            extra.assert_not_called()
+        with patch('importer.search',return_value=wrong.copy()), patch('importer.music_search',side_effect=OSError):
+            self.assertEqual(self.client.post('/api/search',headers=self.headers,json=payload).json['results'],[])
+        self.assertFalse(self.client.get('/api/jobs').json['jobs'])
+
+    def test_selected_caption_formats(self):
+        for title, channel, song, artist in [
+                ('One','North','One','North - Topic'),
+                ('One - North','North','One','North'),
+                ('North - One','Label','North - One (Official Audio)','NorthVEVO'),
+                ('One | Film | North, South | Label','Label','One (From "Film")','North, South'),
+                ('One | North','Label','One','North'),
+                ('North - One ft. South','North','One','North, South'),
+                ('One','North','One (2019 Remaster)','North'),
+                ('星空','北','星空','北 - Topic')]:
+            with self.subTest(title=title):
+                matches = recordings.video_matcher(title,channel)
+                self.assertTrue(matches(dict(title=song, artist=artist)))
+                self.assertFalse(matches(dict(title='New song',artist=artist)))
+                self.assertFalse(matches(dict(title='One',artist='Unrelated')))
+        self.assertFalse(recordings.video_matcher('North - One (Remix)','North')(dict(title='One',artist='North')))
+
+    def test_find_audio_does_not_share_a_task_with_a_different_selection(self):
+        event = threading.Event()
+        def slow(query, matches):
+            event.wait(4)
+            return []
+        with patch('importer.studio_search',side_effect=slow):
+            def start(artist):
+                return self.client.post('/api/search/tasks',headers=self.headers,json=dict(
+                    query='One',studio_only=True,selected_video=dict(title='One',artist=artist)))
+            first = start('North')
+            try:
+                self.assertEqual(start('North').json['id'], first.json['id'])
+                self.assertEqual(start('South').status_code,429)
+                self.assertEqual(start(3).status_code,400)
+            finally:
+                event.set()
+                self.done(first.json['id'])
+
     def test_typed_search_keeps_order_and_preserves_non_literal_hits(self):
         rows = [
             dict(id='00000000001', title='Corrected song (Official Video)', channel='North', duration=210),

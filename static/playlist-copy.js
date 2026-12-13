@@ -310,7 +310,7 @@ function chooseCopySong(pid,row,position) {
       if (panel.isConnected && dialog.open) {busy=false;await back();}
     } finally {busy=false;panel.inert=false;}
   }
-  const job={query,choose:(result,video=false)=>save({action:'pick',url:result.url,...(video?{video_audio:true}:{})})};
+  const job={choose:(result,video=false)=>save({action:'pick',url:result.url,...(video?{video_audio:true}:{})})};
   const search=form('Find recording','Song or artist','Search', q=>searchInto(q,results,job),query);
   const local=button('Choose from library',()=>{
     const input=node('input');input.type='search';input.placeholder='Find a saved song';input.setAttribute('aria-label',input.placeholder);

@@ -2600,20 +2600,21 @@ function videoChoice(result, job) {
 
 // Only an explicit request for studio audio derives a second query from a hit.
 // Keep the user's original text, response order and scroll offset for Back.
+function audioSelection(result) {
+  // A playlist slot, a previous search and the selected video can all differ.
+  // Strip presentation labels only. Keep subtitles and named editions intact.
+  const title=result.title.normalize('NFKC')
+    .replace(/\s*[\[(]\s*(?:(?:official\s+)?(?:music video|video|audio|lyric(?:s|al)?(?: video)?|visuali[sz]er|mv)|4k|hd)\s*[\])]/gi,' ')
+    .replace(/(?:^|\s+)(?:official (?:music )?(?:video|audio)|full video|video song|music video|lyric(?:s|al)?(?: video)?)(?=\s*(?:[|]|$))/gi,' ')
+    .replace(/\s+/g,' ').replace(/^[ |]+|[ |]+$/g,'') || result.title;
+  return {title,artist:artistCredit(result.artist || '')};
+}
+
 function findResultAudio(result,job,list) {
-  const artist=result.artist.replace(/\s*(?:- Topic|VEVO)$/i,'').trim();
-  let title=result.title.replace(/\s*[\[(](?=[^)\]]*(?:official|video|lyrics?|visuali[sz]er|remix|live|cover|slowed|sped up|4k|hd)\b)[^)\]]*[\])]/gi,'')
-    .replace(/\s*(?:official (?:music )?(?:video|audio)|music video|lyrics?)\s*$/i,'').trim() || result.title;
-  if (artist && !normaliseSearch(title).includes(normaliseSearch(artist)) && !/\s[-–—|]\s/.test(title)) title+=' '+artist;
-  // In a Spotify review keep the song and artists, not channel branding,
-  // actors or a film's entire video caption. Keep explicit search edits too.
-  const context=list.queryText || job?.query || '';
-  const cleaned=title.replace(/\b(?:lyrical|lyrics?|full video|video song|official video)\b/ig,' ')
-    .replace(/\s+/g,' ').trim();
-  const brief=cleaned.split('|').map(s=>s.trim()).filter(Boolean).slice(0,2).join(' ');
-  const original=lastSearch?.query || '';
-  const fromSearch=!job && title.includes('|') && original && searchWords(original).includes(searchWords(cleaned.split('|')[0]));
-  const query=(context || (fromSearch && original) || brief || title).replace(/\s+·\s+/g,' ').slice(0,160);
+  const {title,artist}=audioSelection(result);
+  const caption=title.split('|').map(s=>s.trim()).filter(Boolean).slice(0,2).join(' ');
+  const addArtist=artist && !/\s[-–—·]\s|\|/.test(title) && !searchWords(title).includes(searchWords(artist));
+  const query=Array.from((caption || title)+(addArtist?' '+artist:'')).slice(0,160).join('');
   if (!job) return discoverQuery(query,true,true,result);
   const panel=node('div',undefined,'studio-results');
   const output=node('div');
@@ -2628,9 +2629,8 @@ function findResultAudio(result,job,list) {
   return searchInto(query,output,job,true,result);
 }
 
-function candidates(results, job, review = false, queryText = '') {
+function candidates(results, job, review = false) {
   const list = node('div', undefined, 'stack');
-  list.queryText=queryText;
   if (!results.length) list.append(node('p', review ? 'No new matches. Try another style or a broader discovery direction.' : job?.replacement ? 'No matching studio release. Try a shorter title and the main artist.' : 'No matches for this search. Try a shorter title or another artist.'));
   const replacement = job?.replacement;
   for (const result of results) {
@@ -2705,7 +2705,9 @@ async function searchInto(query, results, job, studio = false, selectedVideo = n
   results.setAttribute('aria-live', 'polite');
   results.setAttribute('aria-busy', 'true');
   try {
-    const task = await api('search/tasks', 'POST', review ? {review:true} : studio ? {query,studio_only:true} : {query});
+    const payload = review ? {review:true} : studio ? {query,studio_only:true} : {query};
+    if (selectedVideo) payload.selected_video=audioSelection(selectedVideo);
+    const task = await api('search/tasks', 'POST', payload);
     const started = Date.now();
     const deadline = started + 180000;
     while (results.isConnected && results.searchRequest === request) {
@@ -2713,7 +2715,7 @@ async function searchInto(query, results, job, studio = false, selectedVideo = n
       if (!results.isConnected || results.searchRequest !== request) return;
       if (data.status === 'failed') throw new Error(data.error || 'YouTube search failed. Please retry.');
       if (data.status === 'done') {
-        if (job) results.replaceChildren(selectedVideo && !data.results.length ? studioMiss() : candidates(data.results, job,false,query));
+        if (job) results.replaceChildren(selectedVideo && !data.results.length ? studioMiss() : candidates(data.results, job));
         else {
           lastSearch = {query, review, studio, selectedVideo, items: data.results, revision: daily?.revision};
           displayResults(results, lastSearch);
@@ -2741,7 +2743,7 @@ function matchDialog(job) {
   const results = node('div');
   if (job.status === 'failed') results.append(node('p', 'Search by artist and song, or paste a different YouTube link. Choosing a version replaces this failed import.', 'muted'));
   const query=job.title.replace(/\s+·\s+/g,' ').slice(0,160);
-  if (job.status !== 'failed' && job.candidates.length) results.append(candidates(job.candidates, job.id,false,query));
+  if (job.status !== 'failed' && job.candidates.length) results.append(candidates(job.candidates, job.id));
   if (job.status==='failed' && job.provider==='youtube' && !job.video_url && job.message.startsWith('Skipped this source.')) {
     results.append(videoChoice({url:job.selected_url || job.url,title:job.title},job.id));
   }

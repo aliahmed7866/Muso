@@ -32,7 +32,7 @@ const rows=process.env.MUSO_YOUTUBE_FIXTURE ? JSON.parse(fs.readFileSync(process
   await page.route('**/api/search/tasks/*',route=>{
     const request=requests[Number(route.request().url().split('/').at(-1))-1];
     const json=request.query==='network fail'?{status:'failed',error:'Offline'}:
-      {status:'done',results:request.studio_only?[track]:rows};
+      {status:'done',results:request.selected_video?.title==='Different song 7'?[]:request.studio_only?[track]:rows};
     return route.fulfill({json});
   });
   await page.goto(url); await page.waitForFunction(()=>libraryReady);
@@ -62,15 +62,17 @@ const rows=process.env.MUSO_YOUTUBE_FIXTURE ? JSON.parse(fs.readFileSync(process
     const top=await page.evaluate(()=>scrollY);
     assert(top>200);
     await cards.nth(12).getByRole('button',{name:'Find audio'}).click();
-    await button('Import audio').waitFor();
-    assert.deepEqual(requests[1],{query:'Different song 7 Echo',studio_only:true});
+    await page.getByText('No separate studio release matched.',{exact:false}).waitFor();
+    assert.equal(await button('Import audio').count(),0);
+    assert.equal(await page.locator('.video-choice strong').innerText(),'Different song 7');
+    assert.deepEqual(requests[1],{query:'Different song 7 Echo',studio_only:true,selected_video:{title:'Different song 7',artist:'Echo'}});
     await button('Back to results').click();
     await page.waitForFunction(y=>Math.abs(window.scrollY-y)<5,top);
     assert.equal(await search.inputValue(),query);
     assert.equal(requests.length,2);
     await cards.first().getByRole('button',{name:'Find audio'}).click();
     await button('Import audio').waitFor();
-    assert.deepEqual(requests[2],{query:'Echo - A Studio Song',studio_only:true});
+    assert.deepEqual(requests[2],{query:'Echo - A Studio Song',studio_only:true,selected_video:{title:'Echo - A Studio Song',artist:'Echo'}});
     await button('Back to results').click();
   }
   await button('Studio audio').click();
@@ -85,6 +87,15 @@ const rows=process.env.MUSO_YOUTUBE_FIXTURE ? JSON.parse(fs.readFileSync(process
   assert.equal(new URL(await link.getAttribute('href')).searchParams.get('search_query'),'network fail');
   await button('Clear online search').click();
   assert.equal(await cards.count(),0);
+  // A review may start with a stale job title and an entirely different result.
+  await page.evaluate(hit=>matchDialog({id:'test',status:'needs_match',title:'Older search',candidates:[hit]}),
+    video(99,'A Studio Song (Official Video) | Echo | Album'));
+  await button('Find audio').click();
+  await button('Use this recording').waitFor();
+  assert.deepEqual(requests.at(-1),{query:'A Studio Song Echo',studio_only:true,
+    selected_video:{title:'A Studio Song | Echo | Album',artist:'Echo'}});
+  await button('Back to results').click();
+  await button('Find audio').waitFor();
   assert.deepEqual(errors,[]);
   console.log('PASS YouTube order, visible video titles, first result actions, direct links, no downloads, studio and Back');
  } finally {await browser?.close();server.kill();}

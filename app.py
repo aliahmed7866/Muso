@@ -1175,14 +1175,35 @@ def create_app(data_dir=None):
     search_tasks = {}
     search_tasks_lock = threading.Lock()
 
-    def search_task(task_id, query, strict):
+    def selected_video(data, query, strict):
+        if 'selected_video' not in data:
+            return None
+        video = data['selected_video']
+        if not strict or not query or not isinstance(video, dict):
+            abort(400, 'Select a video to find studio audio.')
+        artist = video.get('artist', '')
+        if not isinstance(artist, str) or len(artist) > 250:
+            abort(400, 'Invalid video artist.')
+        return text_field(video, 'title', 500), artist.strip()
+
+    def search_entries(query, strict, video):
+        if strict:
+            if not video:
+                return importer.studio_search(query)
+            matches = recordings.video_matcher(*video)
+            # The predicate also triggers catalogue fallback. studio_search
+            # retains loose results for playlist review, so filter its output.
+            return [hit for hit in importer.studio_search(query, matches) if matches(hit)]
+        with store.db() as db:
+            options = recordings.options(discovery.settings(db))
+        return importer.search(query, mode='youtube', **options)
+
+    def search_task(task_id, query, strict, video):
         try:
             if query is None:
                 entries = discovery.run(store, date.today().isoformat(), review=True)
             else:
-                with store.db() as db:
-                    options = {} if strict else recordings.options(discovery.settings(db))
-                entries = importer.studio_search(query) if strict else importer.search(query, mode='youtube', **options)
+                entries = search_entries(query, strict, video)
             result = dict(status='done', results=entries)
         except importer.ImportFailure as exc:
             result = dict(status='failed', error=str(exc)[:700])
@@ -1200,24 +1221,25 @@ def create_app(data_dir=None):
         data = body()
         query = None if data.get('review') is True else text_field(data, 'query', 160)
         strict = data.get('studio_only') is True
+        video = selected_video(data, query, strict)
         with search_tasks_lock:
             now = time.monotonic()
             for task_id, task in list(search_tasks.items()):
                 if task['status'] != 'running' and now - task['updated'] > 900:
                     del search_tasks[task_id]
             for task_id, task in search_tasks.items():
-                if task['query'] == query and task['strict'] == strict and task['status'] == 'running':
+                if task['query'] == query and task['strict'] == strict and task['video'] == video and task['status'] == 'running':
                     return jsonify(id=task_id, status='running'), 202
             if not search_lock.acquire(blocking=False):
                 abort(429, 'Another search is running. Wait for it to finish, then retry.')
             task_id = uuid.uuid4().hex
-            search_tasks[task_id] = dict(query=query, strict=strict, status='running', updated=now)
+            search_tasks[task_id] = dict(query=query, strict=strict, video=video, status='running', updated=now)
             # Retain only a small number of results on phones with limited memory.
             while len(search_tasks) > 16:
                 oldest = next(key for key, value in search_tasks.items() if value['status'] != 'running')
                 del search_tasks[oldest]
             try:
-                threading.Thread(target=search_task, args=(task_id, query, strict), daemon=True).start()
+                threading.Thread(target=search_task, args=(task_id, query, strict, video), daemon=True).start()
             except Exception:
                 del search_tasks[task_id]
                 search_lock.release()
@@ -1230,19 +1252,18 @@ def create_app(data_dir=None):
             task = search_tasks.get(task_id)
             if task is None:
                 abort(404, 'This search expired or Muso restarted. Search again.')
-            return jsonify({key: value for key, value in task.items() if key not in ('query', 'updated', 'strict')})
+            return jsonify({key: value for key, value in task.items() if key not in ('query', 'updated', 'strict', 'video')})
 
     @app.post('/api/search')
     def search():
         data = body()
         query = text_field(data, 'query', 160)
         strict = data.get('studio_only') is True
+        video = selected_video(data, query, strict)
         if not search_lock.acquire(blocking=False):
             abort(429, 'A search is already running. Please wait.')
         try:
-            with store.db() as db:
-                options = {} if strict else recordings.options(discovery.settings(db))
-            return jsonify(results=importer.studio_search(query) if strict else importer.search(query, mode='youtube', **options))
+            return jsonify(results=search_entries(query, strict, video))
         finally:
             search_lock.release()
 
