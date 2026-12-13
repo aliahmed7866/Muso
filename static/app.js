@@ -2678,7 +2678,7 @@ function candidates(results, job, review = false) {
     if (!job && !collection && artist) card.append(iconButton('compass',()=>exploreResult(result),'Discover from '+result.title,'explore-song'));
     else if (!job) card.classList.add('wide-title');
     if (actions.children.length===1) actions.classList.add('link-only');
-    if (job?.target) {
+    if (job?.target && result.matched_song) {
       const difference=Math.round(Math.abs(job.target.duration-result.duration));
       const length=job.target.duration && result.duration ? (difference?' · '+difference+'s apart':' · Same length'):'';
       card.append(node('small', (result.importable===false?'Video option':'Title and artist match')+length,'match-reason'));
@@ -2716,7 +2716,7 @@ async function searchInto(query, results, job, studio = false, selectedVideo = n
     if (selectedVideo) payload.selected_video=audioSelection(selectedVideo);
     if (job?.target) {
       const {title,artist,duration}=job.target;
-      payload.match_track={title,artist,duration};
+      payload.match_track={title,artist,duration,...(job.target.ref?{ref:job.target.ref}:{})};
     }
     const task = await api('search/tasks', 'POST', payload);
     const started = Date.now();

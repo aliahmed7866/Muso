@@ -97,7 +97,9 @@ def classify(info, versions=(), *, provider='youtube', preview=False, verified_u
 
 def guest_credit(title):
     match = re.search(r'[\[(](?:feat\.?|ft\.?|featuring|with)\s+([^)\]]+)[\])]\s*$',title,re.I)
-    return key(match[1]) if match else ''
+    if not match or match[1].casefold() in ('narration', 'commentary', 'dialogue'):
+        return ''
+    return recording_identity('',match[1],primary_only=False)[1]
 
 
 def recording_identity(title, artist, *, ignore_remaster=False, primary_only=True):

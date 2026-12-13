@@ -327,7 +327,7 @@ class SpotifyAutomaticImport(unittest.TestCase):
         with patch.object(importer,'search',return_value=wrong+[video]), \
                 patch.object(importer,'music_search',return_value=[result(),result(),*wrong]):
             hits = self.post('search',query='Nova',match_track=self.expected).json['results']
-            self.assertEqual(hits,[result(),video])
+            self.assertEqual(hits,[result(matched_song=True),dict(video,matched_song=True)])
         with patch.object(importer,'search',return_value=[result()]+wrong), \
                 patch.object(importer,'music_search',return_value=[]):
             hits=self.post('search',query='Day',match_track=self.expected,studio_only=True,
@@ -365,6 +365,30 @@ class SpotifyAutomaticImport(unittest.TestCase):
         data=copies.pasted('Track URI,Track Name,Artist Name(s),Duration (ms)\n'+entry+'\n'+entry)
         self.assertEqual(data['items'],[copies.song('Night','Nova, Star',180.04,TID)])
         self.assertEqual(data['duplicates'],1)
+
+    def test_credit_lists_and_explicit_tribute_titles(self):
+        duet=copies.song('Day (with Cloud & Sun)','Nova, Cloud, Sun',180,TID)
+        self.assertTrue(copies.fits(duet,result(title='Day (feat. Cloud & Sun)'),True))
+        self.assertFalse(copies.fits(duet,result(title='Day (feat. Cloud & Moon)'),True))
+        tribute=copies.song('Day (A Tribute to Moon)','Nova',180,TID)
+        self.assertTrue(copies.fits(tribute,result(title=tribute['title']),True))
+        self.assertFalse(copies.fits(tribute,result(title='Day'),True))
+        self.assertFalse(copies.fits(tribute,result(title=tribute['title'],artist='Other'),True))
+
+    def test_manual_video_shortlist_is_bounded_with_verified_artist_first(self):
+        hits=[result(title='Nova - Night (Official Video)',artist='Nova',youtube_type='Video',
+                     importable=False,url=URL[:-1]+str(i),channel_is_verified=i==4) for i in range(5)]
+        self.assertEqual(copies.review_choices(self.expected,hits),[hits[4],hits[0],hits[1]])
+        narration=copies.song('Day (with Narration)','Nova, Guest',180,TID)
+        self.assertTrue(copies.fits(narration,result(title='Day - With Narration',artist='Nova, Guest'),True))
+        self.assertFalse(copies.fits(narration,result(title='Day',artist='Nova, Guest'),True))
+
+    def test_quoted_title_and_solo_guest_conflict(self):
+        self.assertTrue(copies.fits(self.expected,result(title='Nova "Night" (Official Audio)'),True))
+        self.assertFalse(copies.fits(self.expected,result(title='Other "Night" (Official Audio)'),True))
+        duet=copies.song('Night (with Star)','Nova, Star',180,TID)
+        self.assertFalse(copies.fits(duet,result(),True))
+        self.assertTrue(copies.fits(duet,result(artist='Nova, Star'),True))
 
     def test_variant_credit_and_language_checks(self):
         target=copies.song('Night (feat. Star)','Nova, Star',180,TID)

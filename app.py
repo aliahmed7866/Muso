@@ -1098,6 +1098,8 @@ def create_app(data_dir=None):
                 if target:
                     row['target'] = target
                     row['candidates'] = playlist_copy.review_choices(target, row['candidates'])
+                    for hit in row['candidates']:
+                        hit['matched_song'] = True
         return jsonify(jobs=rows, last_play=last_play)
 
     @app.post('/api/import')
@@ -1234,7 +1236,7 @@ def create_app(data_dir=None):
         row = data['match_track']
         if not query or not isinstance(row, dict):
             abort(400,'Choose a song to match.')
-        return playlist_copy.song(text_field(row,'title'),text_field(row,'artist'),row.get('duration'))
+        return playlist_copy.song(text_field(row,'title'),text_field(row,'artist'),row.get('duration'),row.get('ref'))
 
     def search_entries(query, strict, video, target):
         if target:
@@ -1256,7 +1258,7 @@ def create_app(data_dir=None):
                             raise importer.ImportFailure('Could not check YouTube Music. Retry the search.') from None
                     else:
                         hits.extend(extra)
-            return playlist_copy.review_choices(target,hits)
+            return [dict(hit,matched_song=True) for hit in playlist_copy.review_choices(target,hits)]
         if strict:
             if not video:
                 return importer.studio_search(query)

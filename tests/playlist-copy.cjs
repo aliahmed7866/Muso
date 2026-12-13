@@ -22,7 +22,12 @@ const path=require('node:path');
   requests.push(route.request().postDataJSON());
   queries.push(q);return route.fulfill({json:{id:'search'}});
  });
- await page.route('**/api/search/tasks/search',route=>route.fulfill({json:{status:'done',results:[{url:'https://www.youtube.com/watch?v=abc12345679',kind:'Release audio',artist:'Artist 0 - Topic',title:'Amber',duration:120}]}}));
+ await page.route('**/api/search/tasks/search',route=>{
+   const target=requests.at(-1).match_track;
+   const hit={url:'https://www.youtube.com/watch?v=abc12345679',kind:'Release audio',artist:'Artist 0 - Topic',title:'Amber',duration:120};
+   if (target) Object.assign(hit,{title:target.title,artist:target.artist,matched_song:true});
+   return route.fulfill({json:{status:'done',results:[hit]}});
+ });
  page.setDefaultTimeout(6000);
  await page.goto(url);await page.waitForFunction(()=>libraryReady);
  await page.getByRole('searchbox').fill('Amber');

@@ -273,11 +273,16 @@ def pasted(text):
 identity = recordings.recording_identity
 
 def requested_versions(row):
-    """A named live take or remix is intentional only for a timed playlist entry."""
+    """Permit named editions only when the source supplied a duration."""
     if not row['duration']:
         return ()
-    return tuple(name for name in ('allow_live','allow_remixes')
-                 if recordings.VERSIONS[name].search(row['title']))
+    allowed = [name for name in ('allow_live','allow_remixes')
+               if recordings.VERSIONS[name].search(row['title'])]
+    # A tribute can be part of the official title. Still require that title,
+    # the credited artist and the runtime in fits before accepting the release.
+    if re.search(r'[\[(]\s*(?:a )?tribute to [^\])]+[\])]',row['title'],re.I) and dict(row).get('ref'):
+        allowed.append('allow_covers')
+    return tuple(allowed)
 
 
 def credit_keys(text):
@@ -287,6 +292,10 @@ def credit_keys(text):
 def name_for_match(item):
     title = recordings.clean(item['title'])
     title = re.sub(r'\s*[\[(](?:official (?:studio )?audio|audio oficial)[\])]\s*$', '', title, flags=re.I)
+    # Some artists quote the title directly after their name.
+    quoted = re.fullmatch(r'(.+?)\s+["“](.+)["”]',title)
+    if quoted and identity('',quoted[1],primary_only=False)[1] == identity('',item['artist'])[1]:
+        title = quoted[2]
     # Strip a repeated primary artist even when the upload credits multiple artists.
     parts = re.split(r'\s+[-–—|·]\s+', title, maxsplit=1)
     if len(parts)==2 and identity('',parts[0],primary_only=False)[1] == identity('',item['artist'])[1]:
@@ -309,6 +318,18 @@ def credited(item):
     if note and not recordings.excluded(note[1]):
         title = title[:note.start()] + ' (feat. ' + note[1] + ')'
     return title
+
+
+def named_guests(title, original):
+    # A catalogue can use one title credit for several performers. Keep
+    # "with" credits even when they were removed as redundant title text.
+    for text in (title, original):
+        key = recordings.guest_credit(text)
+        if key:
+            names = re.search(r'[\[(](?:feat\.?|ft\.?|featuring|with)\s+([^\])]+)[\])]\s*$',text,re.I)
+            parts = re.split(r'\s*[,&]\s*|\s+(?:and|x)\s+',names[1],flags=re.I)
+            return key, {identity('',part)[1] for part in parts if part}
+    return '', set()
 
 
 def fits(row, candidate, strict=False):
@@ -345,20 +366,22 @@ def fits(row, candidate, strict=False):
     # A solo track and its guest edition can have identical runtimes.
     # Require named guests to appear in the title or the actual credits.
     wanted_title, found_title = credited(row), credited(candidate)
-    guest = recordings.guest_credit(found_title)
-    note = recordings.guest_credit(wanted_title)
-    if guest and guest != note and guest not in artists[1:]:
-        return False
-    if note and guest and note != guest:
-        return False
-    if note and not guest and note not in credits and len(artists)==1:
-        return False
-    if len(artists)==1 and len(credits)>1 and not note and lead==credit:
-        return False
-    if len(artists)>1 and len(credits)>1 and lead==credit and not shared:
-        return False
-    if note and not guest and note not in credits and len(artists)>1:
-        if not timed or gap > 1 or not recordings.AUDIO.search(candidate['title']):
+    guest, guests = named_guests(found_title, candidate['title'])
+    note, requested = named_guests(wanted_title, row['title'])
+    if guest and guest != note:
+        if note:
+            if guests != requested:
+                return False
+        elif guest not in artists[1:] and not guests.issubset(artists[1:]):
+            return False
+    if lead == credit and len(credits)>1:
+        if len(artists)==1 and not note:
+            return False
+        if len(artists)>1 and not shared:
+            return False
+    if note and not guest and note not in credits and not requested.issubset(credits):
+        # Flat official-audio results sometimes omit the secondary credit.
+        if len(artists)==1 or not timed or gap > 1 or not recordings.AUDIO.search(candidate['title']):
             return False
 
     target = identity(wanted_title,row['artist'])[0]
@@ -508,10 +531,18 @@ def review_choices(row, hits):
             continue
         gap = abs(hit['duration'] - row['duration']) if row['duration'] else 0
         variant = identity(hit['title'],hit['artist']) != identity(row['title'],row['artist'])
-        ranked.append(((video, variant, gap, hit.get('kind') != 'Release audio'),hit))
+        trusted = hit.get('channel_is_verified') if video else hit.get('kind') == 'Release audio'
+        ranked.append(((video, variant, not trusted if video else False, gap, not trusted),hit))
     unique = {}
-    for _,hit in sorted(ranked,key=lambda pair: pair[0]):
-        unique.setdefault(hit['url'],hit)
+    video_count = 0
+    for rank,hit in sorted(ranked,key=lambda pair: pair[0]):
+        if hit['url'] in unique:
+            continue
+        if rank[0]:
+            if video_count >= 3:
+                continue
+            video_count += 1
+        unique[hit['url']] = hit
     return list(unique.values())
 
 
