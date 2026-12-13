@@ -1095,10 +1095,11 @@ function renderView() {
     localMix.lastChild.append(button('Play my mix', playPersonalMix, 'primary'), button('Create instant mix', () => instantMix()));
     const updateSound = daily?.sound?.length ? soundCard(localMix, daily.sound) : null;
     if (tracks.length || updateSound) $('body').append(localMix);
-    const search = form('Song and artist', 'Search YouTube', 'Search', query => {
+    const search = form('Song and artist', 'Search YouTube or paste Spotify link', 'Search', query => {
       if (playlistLink(query)) return copyPlaylist(query,true);
+      if (spotifyTrackLink(query)) return importLink(query);
       priorResults.length=0;
-      return searchInto(query, results);
+      return searchInto(query.slice(0,160), results);
     });
     const onlineInput = search.querySelector('input');
     const submitSearch = search.querySelector('button');
@@ -1212,7 +1213,7 @@ function renderView() {
     search.classList.add('discovery-search');
     search.querySelector('input').setAttribute('enterkeyhint', 'search');
     $('body').prepend(results);
-    search.querySelector('input').maxLength = 160;
+    search.querySelector('input').maxLength = 2000;
     if (lastSearch && (!lastSearch.review || lastSearch.revision === daily?.revision)) {
       search.querySelector('input').value = lastSearch.query || '';
       displayResults(results, lastSearch);
@@ -1332,7 +1333,10 @@ function renderView() {
   };
   const playAll = button('Play all', () => {
     if (!shown.length) return;
-    if (filter.trim() && shown.length === 1) return playSearch(shown, 0, collection);
+    if (filter.trim() && shown.length === 1) {
+      const continuation = collection.filter(track => !versionsByTrack.has(track.id) || track === shown[0]);
+      return playSearch(shown, 0, continuation);
+    }
     playMix(shown);
   }, 'primary');
   playAll.replaceChildren(icon('play'),node('span','Play all'));
@@ -1344,7 +1348,10 @@ function renderView() {
       const j = Math.floor(Math.random() * (i + 1));
       [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
     }
-    if (filter.trim() && shown.length === 1) return playSearch(shown, 0, collection);
+    if (filter.trim() && shown.length === 1) {
+      const continuation = collection.filter(track => !versionsByTrack.has(track.id) || track === shown[0]);
+      return playSearch(shown, 0, continuation);
+    }
     playMix(shuffled);
   });
   const selectSongs = button('Select songs', () => {
@@ -1366,6 +1373,7 @@ function renderView() {
   matchStats.setAttribute('aria-hidden','true');
   const list = node('div',undefined,'song-list');
   let shown = [];
+  let versionsByTrack = new Map();
   const pages = node('div', undefined, 'library-pages');
   const pageCount = node('span', '', 'muted'); pageCount.setAttribute('role', 'status');
   const more = button('Show more songs', () => {
@@ -1388,13 +1396,22 @@ function renderView() {
     // Button callbacks run in a microtask. Capture this render's ordering even
     // if Clear or a library refresh immediately replaces the search results.
     const displayed = shown, fromSearch = filter.trim() || groupFilter;
+    const visibleIds = new Set(displayed.map(track => track.id));
+    const continuation = versionsByTrack.size ? collection.filter(track => !versionsByTrack.has(track.id)
+      || visibleIds.has(track.id)) : collection;
     const fragment = document.createDocumentFragment();
     for (let index = from; index < to; index++) {
       const track = shown[index], item = row(track, () => {
         if (selecting) item.querySelector('input').click();
-        else if (fromSearch) playSearch(displayed, index, collection);
+        else if (fromSearch) playSearch(displayed, index, continuation);
         else start(displayed, index);
       });
+      const versions = versionsByTrack.get(track.id);
+      if (versions) {
+        const open = button(versions.length + ' versions', () => showSongVersions(track, versions, displayed, continuation),
+          'song-versions', 'Show versions of ' + playerTitle(track));
+        item.querySelector('.actions').prepend(open);
+      }
       if (selecting) {
         item.classList.add('selectable');
         item.querySelector('.song').setAttribute('aria-label', 'Toggle selection for ' + track.title);
@@ -1445,9 +1462,12 @@ function renderView() {
     }
     const pageKey = JSON.stringify([view, filter, sortOrder, activeMix, browseBy, browseGroup, findsFilter]);
     if (libraryPage.key !== pageKey) libraryPage = {key: pageKey, limit: 150};
-    const words = normaliseSearch(filter).trim().split(/\s+/);
+    const words = searchWords(filter).split(' ');
     shown = collection.filter(track => {
-      return (!groupFilter || groupFilter.has(track.id)) && MusoMix.matches(track, words);
+      if (groupFilter && !groupFilter.has(track.id)) return false;
+      if (!filter.trim()) return true;
+      const credit = searchWords([playerTitle(track),track.artist,track.album,track.genre,track.title].filter(Boolean).join(' '));
+      return words.every(word => credit.includes(word));
     });
     online.hidden = !filter.trim() || !shown.length || selecting;
     searchField.classList.toggle('offers-online',!online.hidden);
@@ -1458,16 +1478,20 @@ function renderView() {
     else if (ranking) {
       // Score once per result. Stable buckets keep the library order on ties.
       const phrase = words.join(' ');
-      const buckets = [[],[],[],[],[],[]];
+      const buckets = [[],[],[],[],[],[],[]];
       for (const track of shown) {
-        const title = normaliseSearch(playerTitle(track)), artist = normaliseSearch(track.artist);
+        const title = searchWords(playerTitle(track)), artist = searchWords(track.artist);
+        const names = (title + ' ' + artist).split(' ');
         const score = title === phrase ? 0 : artist === phrase ? 1
           : title.startsWith(phrase) ? 2 : artist.startsWith(phrase) ? 3
-          : words.every(w => title.includes(w) || artist.includes(w)) ? 4 : 5;
+          : words.every(word => names.some(name => name.startsWith(word))) ? 4
+          : words.every(word => title.includes(word) || artist.includes(word)) ? 5 : 6;
         buckets[score].push(track);
       }
       shown = buckets.flat();
     }
+    versionsByTrack = new Map();
+    if (ranking && !selecting) shown = groupSearchVersions(shown, versionsByTrack);
     playAll.disabled = !shown.length;
     shuffleAll.disabled = !shown.length;
     const count = shown.length + (shown.length === 1 ? ' song' : ' songs');
@@ -1565,15 +1589,52 @@ function artKey(id) {
   for (let i = 0; i < id.length; i++) key = (Math.imul(key,31) + id.charCodeAt(i)) | 0;
   return key >>> 0;
 }
-function playerTitle(track) {
-  const title = track?.title?.trim() || '', artist = track?.artist?.trim();
-  // Strip upload labels for display only. Keep release/remaster information
-  // and always leave original metadata intact for search and editing.
-  let clean = title;
-  if (artist && title.slice(0,artist.length).toLowerCase() === artist.toLowerCase()) {
-    const rest = title.slice(artist.length);
-    if (/^ [-–—] /.test(rest)) clean = rest.slice(3).trim() || title;
+function searchWords(text) {
+  return normaliseSearch(text).replace(/[’']/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+function artistCredit(artist) {
+  return artist.trim().replace(/\s+(?:[-–—]\s*topic|official)$|vevo$/i, '').trim();
+}
+
+function groupSearchVersions(matches, byTrack) {
+  const groups = new Map();
+  for (const track of matches) {
+    const artist = searchWords(artistCredit(track.artist));
+    const title = searchWords(playerTitle(track));
+    const key = artist && title && !['unknown artist', 'various artists', 'youtube'].includes(artist)
+      ? JSON.stringify([artist, title]) : track.id;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(track);
   }
+  return [...groups.values()].map(group => {
+    const primary = group.find(track => track.id === current) || group.find(track => track.liked) || group[0];
+    if (group.length > 1) for (const track of group) byTrack.set(track.id, group);
+    return primary;
+  });
+}
+
+function showSongVersions(track, versions, displayed, continuation) {
+  const rows = node('div', undefined, 'stack');
+  for (const version of versions) {
+    rows.append(row(version, () => {
+      const matches = displayed.map(song => song.id === track.id ? version : song);
+      dialog.close();
+      playSearch(matches, matches.indexOf(version), continuation.filter(song => song.id !== track.id || song === version));
+    }));
+  }
+  modal(playerTitle(track) + ' · Versions', rows);
+}
+
+function playerTitle(track) {
+  const title = track?.title?.trim() || '';
+  const artist = artistCredit(track?.artist || '');
+  // Remove a repeated artist credit from display. Keep edition labels.
+  const parts = title.split(/\s+[-–—|·]\s+/);
+  const credit = searchWords(artist);
+  if (credit && parts.length > 1 && searchWords(parts[0]) === credit) parts.shift();
+  if (credit && parts.length > 1 && searchWords(parts.at(-1)) === credit) parts.pop();
+  const clean = parts.join(' - ');
   return clean.replace(/(?:\s*[\[(](?:(?:official\s+)?(?:music\s+video|video|audio|lyric[s]? video)|(?:4k|hd)(?:\s+(?:upgrade|remaster(?:ed)?))?)[\])])+\s*$/i,'').trim() || clean;
 }
 
@@ -2334,10 +2395,15 @@ let lastSearch = null;
 const priorResults = [];
 let returnToSongs = null;
 
+function spotifyTrackLink(text) {
+  return /(?:^|\s)spotify:track:[a-z0-9]{22}(?:\s|$)|https?:\/\/(?:www\.)?open\.spotify\.com\/(?:intl-[\w-]+\/)?track\/[a-z0-9]{22}(?:[/?#\s]|$)/i.test(text);
+}
+
 function discoverQuery(text, refine = false, studio = false) {
   const query = text.trim().slice(0,160);
   if (!query) return;
-  if (playlistLink(query)) return copyPlaylist(text,true);
+  if (playlistLink(text)) return copyPlaylist(text,true);
+  if (spotifyTrackLink(text)) return importLink(text);
   if (view !== 'discover') {
     returnToSongs = {view,filter,sortOrder,activeMix,top:window.scrollY};
     priorResults.length=0;
@@ -2641,7 +2707,15 @@ function renderJobs() {
     const state = {queued:'Queued',working:'Importing',needs_match:'Choose a version',failed:'Failed',done:'Ready offline'}[job.status];
     card.append(node('small', job.provider.toUpperCase() + ' · ' + state), node('p', job.title || job.url), node('small', job.message));
     const actions = node('div', undefined, 'actions');
-    if (job.status === 'needs_match') actions.append(button('Choose recording', () => matchDialog(job), 'primary'));
+    if (job.status === 'needs_match') {
+      actions.append(button('Choose recording', () => matchDialog(job), 'primary'));
+      if (['spotify','playlist'].includes(job.provider) && !job.selected_url) {
+        actions.append(button('Find automatically', async () => {
+          await api('jobs/' + job.id + '/retry','POST');
+          await poll();
+        }));
+      }
+    }
     if (job.status === 'failed' && job.replace_id) {
       const target = trackById(job.replace_id);
       if (target) actions.append(button('Find another version', () => target.can_undo_audio ? trackMenu(target) : findStudio(target), 'primary'));

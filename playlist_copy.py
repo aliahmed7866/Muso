@@ -4,7 +4,6 @@ import io
 import json
 import re
 import time
-import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -196,6 +195,39 @@ def parse_page(html, key):
                     len(rows) >= 100 or (type(total) is int and total > len(rows)))
 
 
+
+def read_track(url):
+    """Read the canonical public Spotify track card, including its duration."""
+    provider, canonical = importer.normalize_link(url)
+    if provider != 'spotify':
+        raise importer.ImportFailure('Use a Spotify song link.')
+    ident = canonical.rsplit('/', 1)[-1]
+    request = urllib.request.Request('https://open.spotify.com/embed/track/' + ident,
+                                     headers={'User-Agent': 'Muso/13.2', 'Accept': 'text/html'})
+    try:
+        opener = urllib.request.build_opener(NoRedirect)
+        with opener.open(request, timeout=10) as response:
+            raw = response.read(MAX_BYTES + 1)
+        if len(raw) > MAX_BYTES:
+            raise ValueError('Preview exceeded size limit')
+        page = PublicPage()
+        page.feed(raw.decode('utf-8'))
+        data = json.loads(page.payload)['props']['pageProps']['state']['data']['entity']
+        if (data['type'] != 'track' or data['id'] != ident
+                or data.get('uri') != 'spotify:track:' + ident):
+            raise ValueError('Unexpected track')
+        artists = ', '.join(clean(a.get('name')) for a in data['artists'] if isinstance(a, dict))
+        ms = data.get('duration')
+        duration = ms / 1000 if type(ms) in (int, float) and 0 < ms <= 86_400_000 else 0
+        track = song(data.get('title') or data.get('name'), artists, duration, ident)
+        if not track['title'] or not track['artist']:
+            raise ValueError('Missing track details')
+        return track
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError) as exc:
+        if isinstance(exc, urllib.error.HTTPError):
+            exc.close()
+        raise importer.ImportFailure('Spotify could not confirm the track details. Search by song and artist instead.') from None
+
 def pasted(text):
     text = text.lstrip('\ufeff \r\n\t')
     header = text.split('\n', 1)[0]
@@ -219,21 +251,7 @@ def pasted(text):
     return snapshot('My playlist', '', rows)
 
 
-def key(value):
-    return ''.join(c for c in unicodedata.normalize('NFKD', value).casefold() if c.isalnum())
-
-
-def identity(title, artist):
-    # Preserve edition labels such as remix, live, acoustic and remastered.
-    artist = recordings.TOPIC.sub('', artist).strip()
-    artist = re.sub(r'vevo$', '', artist, flags=re.I)
-    parts = re.split(r'\s+[-–—]\s+', title, maxsplit=1)
-    if len(parts) == 2 and key(parts[0]) == key(artist):
-        title = parts[1]
-    title = re.sub(r'\s*[\[(](?:official (?:studio )?audio|audio oficial)[\])]\s*$', '', title, flags=re.I)
-    title = re.sub(r'\s*[\[(](?:feat\.?|ft\.?|featuring)\s+[^)\]]+[\])]\s*$', '', title, flags=re.I)
-    return key(title), key(artist.split(', ')[0].strip())
-
+identity = recordings.recording_identity
 
 def fits(row, candidate, strict=False):
     duration = candidate['duration'] or 0
@@ -242,22 +260,59 @@ def fits(row, candidate, strict=False):
     if row['duration'] and duration and abs(row['duration'] - duration) > 5:
         return False
     target = identity(row['title'], row['artist'])
-    return all(target) and target == identity(candidate['title'], candidate['artist'])
+    if not all(target):
+        return False
+    actual = identity(candidate['title'], candidate['artist'])
+    if actual == target:
+        return True
+    # Spotify sometimes omits the remaster label. Require both lengths and
+    # preserve an edition that the listener explicitly requested.
+    plain = identity(row['title'], row['artist'], ignore_remaster=True)
+    return bool(row['duration'] and duration and plain == target and
+                plain == identity(candidate['title'], candidate['artist'], ignore_remaster=True))
+
+
+def spotify_source(row):
+    return 'https://open.spotify.com/track/' + row['ref'] if row['ref'] else None
+
+
+def library_index(db):
+    index = {}
+    for candidate in db.execute(
+        "SELECT id,title,artist,duration,liked,plays,created FROM tracks ORDER BY liked DESC,plays DESC,created,id"
+    ):
+        name = identity(candidate['title'], candidate['artist'], ignore_remaster=True)
+        index.setdefault(name, []).append(candidate)
+    return index
+
+
+def library_match(db, row, index):
+    source = spotify_source(row)
+    if source:
+        existing = db.execute("SELECT track_id FROM track_sources WHERE url=?", (source,)).fetchone()
+        if existing:
+            return existing[0]
+    name = identity(row['title'], row['artist'], ignore_remaster=True)
+    candidates = [item for item in index.get(name, []) if fits(row, item)
+                  and (not row['duration'] or item['duration'])]
+    if len(candidates) == 1:
+        return candidates[0]['id']
+    if candidates and row['duration']:
+        # A known Spotify duration can disambiguate different saved takes.
+        candidates = [item for item in candidates if item['duration']]
+        if candidates:
+            return min(candidates, key=lambda item: (
+                identity(item['title'], item['artist']) != identity(row['title'], row['artist']),
+                abs(item['duration'] - row['duration']),
+            ))['id']
+    return None
 
 
 def match_library(db, rows):
-    index = {}
-    for candidate in db.execute("SELECT id,title,artist,duration FROM tracks"):
-        index.setdefault(identity(candidate['title'], candidate['artist']), []).append(candidate)
+    index = library_index(db)
     matched = set()
     for row in rows:
-        existing = None
-        if row['ref']:
-            existing = db.execute("SELECT track_id FROM track_sources WHERE url=?",
-                                  ('https://open.spotify.com/track/' + row['ref'],)).fetchone()
-        options = index.get(identity(row['title'], row['artist']), [])
-        options = [c['id'] for c in options if fits(row, c)]
-        found = existing[0] if existing else options[0] if len(options) == 1 else None
+        found = library_match(db, row, index)
         row['track_id'] = found if found not in matched else None
         if found:
             matched.add(found)
@@ -306,24 +361,22 @@ def drop_pending(db, pid, deleting=False):
         (SELECT job_id FROM list_slots WHERE playlist_id=?)""", (pid,)).rowcount
 
 
-def auto_pick(store, job):
-    with store.db() as db:
-        row = db.execute("SELECT * FROM list_slots WHERE job_id=?", (job['id'],)).fetchone()
-    if not row:
-        raise importer.ImportFailure('This playlist is no longer available.')
-    if job.get('selected_url'):
-        return row
-    query = (row['artist'].split(', ')[0][:70] + ' ' + row['title'])[:160]
-    store.update_job(job['id'], message='Looking for the studio recording…')
-    choices = importer.search(query)
-    matched = [item for item in choices if fits(row, item, strict=True)]
-    if len(matched) != 1:
-        store.update_job(job['id'], status='needs_match', candidates=json.dumps(choices),
-                         message='No single clear match. Choose the recording or refine the search.')
-        return None
-    job['selected_url'] = matched[0]['url']
-    store.update_job(job['id'], selected_url=job['selected_url'], candidates=json.dumps(choices))
-    return row
+def auto_candidates(row):
+    artist = row['artist'].split(', ')[0][:70]
+    query = (artist + ' ' + row['title'])[:160]
+    choices = importer.search(query, mode='studio')
+    candidates = [item for item in choices if fits(row, item, strict=True)]
+    if row['duration']:
+        candidates.sort(key=lambda item: (
+            identity(item['title'], item['artist']) != identity(row['title'], row['artist']),
+            item.get('kind') not in ('Release audio', 'Audio to verify'),
+            abs(item['duration'] - row['duration']),
+        ))
+    elif len(candidates) != 1:
+        # Pasted lists may supply no length. Keep the choice when versions
+        # cannot be distinguished from title and artist alone.
+        candidates = []
+    return choices, candidates[:3]
 
 
 def register(app, store, body, text_field):
@@ -377,7 +430,7 @@ def register(app, store, body, text_field):
                                (pid,)).fetchone()
             if not entry:
                 abort(404,'This playlist no longer exists.')
-            rows = db.execute("""SELECT s.*,j.status FROM list_slots s LEFT JOIN jobs j ON j.id=s.job_id
+            rows = db.execute("""SELECT s.*,j.status,j.provider FROM list_slots s LEFT JOIN jobs j ON j.id=s.job_id
                                  WHERE s.playlist_id=? ORDER BY slot""",(pid,))
             return jsonify(**dict(entry),items=[dict(row) for row in rows])
 
@@ -391,7 +444,7 @@ def register(app, store, body, text_field):
                 abort(404,'This playlist no longer exists.')
             if action == 'stop':
                 return jsonify(stopped=drop_pending(db,pid))
-            if action in ('batch','rescan'):
+            if action in ('batch','rescan','retry_matches'):
                 if action == 'rescan':
                     rows = [dict(r) for r in db.execute("""SELECT s.* FROM list_slots s LEFT JOIN jobs j ON s.job_id=j.id
                         WHERE s.playlist_id=? AND s.track_id IS NULL AND (j.id IS NULL OR j.status IN ('failed','needs_match'))
@@ -404,11 +457,18 @@ def register(app, store, body, text_field):
                                 db.execute('DELETE FROM jobs WHERE id=?', (row['job_id'],))
                             added += 1
                     return jsonify(added=added)
-                rows = db.execute("""SELECT * FROM list_slots WHERE playlist_id=?
-                            AND track_id IS NULL AND job_id IS NULL ORDER BY slot LIMIT 10""", (pid,)).fetchall()
                 if db.execute("""SELECT 1 FROM list_slots s JOIN jobs j ON s.job_id=j.id
                     WHERE s.playlist_id=? AND j.status IN ('working','queued')""",(pid,)).fetchone():
                     abort(409,'A batch is already running.')
+                if action == 'retry_matches':
+                    queued = db.execute("""UPDATE jobs SET status='queued',message='',selected_url=NULL,updated=?
+                        WHERE id IN (SELECT s.job_id FROM list_slots s JOIN jobs j ON j.id=s.job_id
+                            WHERE s.playlist_id=? AND s.track_id IS NULL AND j.provider='playlist'
+                            AND j.status IN ('failed','needs_match') ORDER BY s.slot LIMIT 10)""",
+                                        (time.time(), pid)).rowcount
+                    return jsonify(queued=queued), 202
+                rows = db.execute("""SELECT * FROM list_slots WHERE playlist_id=?
+                            AND track_id IS NULL AND job_id IS NULL ORDER BY slot LIMIT 10""", (pid,)).fetchall()
                 queued = 0
                 for row in rows:
                     enqueue(db,row)

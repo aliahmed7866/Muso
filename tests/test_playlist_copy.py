@@ -218,3 +218,80 @@ class CopyWorkflow(unittest.TestCase):
         self.assertEqual(self.playlist()['copy_info'],dict(total=1,missing=0))
         self.assertTrue(self.rows()[0]['track_id'])
         self.assertFalse(self.store.process_one())
+
+
+class SpotifyAutomaticImport(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.app = create_app(Path(self.tmp.name) / 'library')
+        self.store = self.app.extensions['store']
+        self.client = self.app.test_client()
+        self.headers = {'X-Muso-Token': self.store.token}
+        self.track_url = 'https://open.spotify.com/track/' + TID
+        self.expected = copies.song('Night', 'Nova', 180, TID)
+
+    def post(self, path, **data):
+        return self.client.post('/api/' + path, json=data, headers=self.headers)
+
+    def jobs(self):
+        return self.client.get('/api/jobs').json['jobs']
+
+    def test_track_metadata_is_taken_from_the_public_embed(self):
+        info = dict(type='track', id=TID, uri='spotify:track:' + TID, artists=[dict(name='Nova')],
+                    duration=180000, title='Night')
+        html = '<script id="__NEXT_DATA__" type="application/json">' + json.dumps(
+            dict(props=dict(pageProps=dict(state=dict(data=dict(entity=info)))))
+        ) + '</script>'
+        with patch.object(copies.urllib.request, 'build_opener') as opener:
+            opener.return_value.open.return_value.__enter__.return_value.read.return_value = html.encode()
+            self.assertEqual(copies.read_track(self.track_url), self.expected)
+            request = opener.return_value.open.call_args.args[0]
+            self.assertEqual(request.full_url, 'https://open.spotify.com/embed/track/' + TID)
+        self.assertEqual(importer.normalize_link('spotify:track:' + TID), ('spotify', self.track_url))
+
+    def test_tries_the_next_matching_source_then_reuses_the_recording(self):
+        other_url = URL[:-1] + '2'
+        candidates = [result(kind='Release audio'), result(url=other_url, kind='Audio to verify'),
+                      result(url=URL[:-1] + '3', title='Night (Live)')]
+        sources = []
+
+        def download(url, folder, *, expected):
+            sources.append(url)
+            if url == URL:
+                expected(dict(title='Night', artist='Nova', duration=240))
+            metadata = dict(title='Night (Remastered)', artist='Nova', duration=183, source='youtube', source_url=url)
+            expected(metadata)
+            folder.mkdir()
+            path = folder / 'song.mp3'
+            path.write_bytes(b'confirmed audio fixture')
+            return path, metadata
+
+        with patch.object(copies, 'read_track', return_value=self.expected), \
+                patch.object(importer, 'search', return_value=candidates), \
+                patch.object(importer, 'download', side_effect=download):
+            self.assertEqual(self.post('import', url=self.track_url).status_code, 202)
+            self.assertTrue(self.store.process_one())
+        self.assertEqual(sources, [URL, other_url])
+        job = self.jobs()[0]
+        self.assertEqual(job['status'], 'done')
+        self.assertEqual(self.post('import', url=self.track_url).json['track_id'], job['track_id'])
+        self.assertEqual(self.post('import', url=other_url).json['track_id'], job['track_id'])
+
+    def test_same_length_upload_is_reused_and_other_versions_remain(self):
+        def save(title, seconds):
+            path = Path(self.tmp.name) / 'sample.mp3'
+            path.write_bytes(title.encode())
+            return self.store.add_track(path, dict(title=title, artist='Nova', duration=seconds))
+
+        first = save('Night | Nova', 180)
+        self.assertEqual(first, save('Night', 180))
+        self.assertNotEqual(first, save('Night (Live)', 180))
+        self.assertNotEqual(first, save('Nova - Night', 272))
+        with patch.object(copies, 'read_track', return_value=self.expected), \
+                patch.object(importer, 'search') as search:
+            self.post('import', url=self.track_url)
+            self.store.process_one()
+            search.assert_not_called()
+        self.assertEqual(self.jobs()[0]['track_id'], first)
+        self.assertEqual(len(self.client.get('/api/library').json['tracks']), 3)

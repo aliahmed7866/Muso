@@ -93,6 +93,35 @@ def classify(info, versions=(), *, provider='youtube', preview=False):
     return None
 
 
+def recording_identity(title, artist, *, ignore_remaster=False, primary_only=True):
+    # Treat channel branding and duplicated credits as formatting. Keep
+    # alternate recording markers such as live, remix, edit and acoustic.
+    def folded(value):
+        return ''.join(c for c in unicodedata.normalize('NFKD', value.casefold()) if c.isalnum())
+
+    artist = TOPIC.sub('', artist).strip()
+    artist = re.sub(r'(?:\s+official|vevo)$', '', artist, flags=re.I).strip()
+    performer = folded(artist.split(', ')[0] if primary_only else artist)
+    parts = re.split(r'\s+[-–—|·]\s+', title)
+    if len(parts) > 1 and folded(parts[0]) in (folded(artist), performer):
+        parts = parts[1:]
+    if len(parts) > 1 and folded(parts[-1]) in (folded(artist), performer):
+        parts = parts[:-1]
+    title = ' - '.join(parts)
+    title = re.sub(r'\s*[\[(](?:official (?:(?:studio )?audio|(?:music )?video)|audio(?: oficial)?|lyrics?)[\])]\s*$', '', title, flags=re.I)
+    title = re.sub(r'\s*[\[(](?:feat\.?|ft\.?|featuring)\s+[^)\]]+[\])]\s*$', '', title, flags=re.I)
+    if ignore_remaster:
+        title = re.sub(r'(?:\s*[\[(]|\s+[-–—]\s+)(?:\d{4}\s+)?remaster(?:ed)?(?:\s+(?:version|\d{4})){0,2}[\])]?\s*$', '', title, flags=re.I)
+    return folded(title), performer
+
+
+
+def check_expected(info, expected):
+    if expected is not None:
+        title, artist = song_fields(info)
+        expected(dict(title=title, artist=artist, duration=info.get('duration') or 0))
+
+
 def song_fields(info):
     artist = str(info.get('artist') or info.get('uploader') or info.get('channel') or 'Unknown artist')
     artist = TOPIC.sub('', artist).strip()

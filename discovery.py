@@ -55,15 +55,7 @@ def same_recording(db, metadata):
     if key(artist_name(artist)) in ('unknownartist', 'youtube', 'variousartists'):
         return None
 
-    def identity(title, artist):
-        performer = re.sub(r'\s*(?:- Topic|VEVO)$', '', artist, flags=re.I).strip()
-        prefix = performer + ' - '
-        if title.casefold().startswith(prefix.casefold()):
-            title = title[len(prefix):]
-        title = re.sub(r'\s*[\[(](?:official audio|official music video|audio)[\])]\s*$', '', title, flags=re.I)
-        return key(title), key(performer)
-
-    wanted = identity(title, artist)
+    wanted = recordings.recording_identity(title, artist, primary_only=False)
     album = key(metadata.get('album') or '')
     for row in db.execute("""
         SELECT id,title,artist,album FROM tracks WHERE duration BETWEEN ? AND ?
@@ -72,7 +64,7 @@ def same_recording(db, metadata):
         existing_album = key(row['album'])
         if album and existing_album and album != existing_album:
             continue
-        if identity(row['title'], row['artist']) == wanted:
+        if recordings.recording_identity(row['title'], row['artist'], primary_only=False) == wanted:
             return row
 
 

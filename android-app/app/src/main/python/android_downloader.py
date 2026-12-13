@@ -3,7 +3,7 @@ import time
 import logging
 from pathlib import Path
 import recordings
-from importer import ImportFailure, RecordingRejected, check_recording, normalize_link
+from importer import ImportFailure, check_recording, normalize_link
 
 
 def options(timeout=120):
@@ -54,7 +54,7 @@ def _failure_message(exc, search=False):
     return 'The source could not be imported on Android. Retry, or try another recording.'
 
 
-def download(url, folder, *, versions=()):
+def download(url, folder, *, versions=(), expected=None):
     from yt_dlp import YoutubeDL
     from yt_dlp.utils import match_filter_func
     provider, canonical = normalize_link(url)
@@ -72,7 +72,8 @@ def download(url, folder, *, versions=()):
             return reason
         try:
             check_recording(info, provider, versions)
-        except RecordingRejected as exc:
+            recordings.check_expected(info, expected)
+        except ImportFailure as exc:
             rejection = exc
             return str(exc)
         return None

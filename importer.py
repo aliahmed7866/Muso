@@ -30,6 +30,9 @@ def check_recording(info, provider, versions=()):
 
 
 def normalize_link(text):
+    uri = re.search(r'(?:^|\s)spotify:track:([a-zA-Z0-9]{22})(?=\s|$)', str(text))
+    if uri:
+        return 'spotify', 'https://open.spotify.com/track/' + uri[1]
     match = re.search(r"https?://[^\s<>]+", str(text))
     if not match:
         raise ImportFailure("Paste a YouTube, Spotify track, or SoundCloud link.")
@@ -100,7 +103,7 @@ def spotify_title(url):
         raise ImportFailure("Spotify could not identify this song. Search by song and artist in Discover instead.") from exc
 
 
-def download(url, folder, *, versions=()):
+def download(url, folder, *, versions=(), expected=None):
     provider, canonical = normalize_link(url)
     if provider == 'spotify':
         raise ImportFailure("Choose a YouTube match first.")
@@ -115,6 +118,7 @@ def download(url, folder, *, versions=()):
         except ValueError as exc:
             raise ImportFailure('Could not check this recording. Try a different release.') from exc
         check_recording(info, provider, versions)
+        recordings.check_expected(info, expected)
     raw = ytdlp([
         '--no-playlist', '--max-filesize', '500M', '--match-filter', '!is_live & duration <= 3600',
         '-f', 'bestaudio/best', '--no-progress', '--no-simulate',

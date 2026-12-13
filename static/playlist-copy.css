@@ -100,3 +100,13 @@
   .discovery-results .youtube-row .actions button {padding-inline:10px;gap:5px;font-size:12px}
   .discovery-results .youtube-row .actions .youtube-link {gap:2px;font-size:12px}
 }
+
+.track .song-versions {
+  min-height: 40px;
+  padding: 5px 9px;
+  border-radius: 20px;
+  background: var(--tint);
+  color: var(--accent);
+  font-size: 11px;
+  white-space: nowrap;
+}

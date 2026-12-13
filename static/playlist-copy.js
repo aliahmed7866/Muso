@@ -211,6 +211,7 @@ async function copyDetails(pid,position = 0) {
       if (!alive()) return;
       const items=data.items, missing=items.filter(r=>!r.track_id);
       const waiting=missing.filter(r=>!r.job_id);
+      const review=missing.filter(row=>row.provider==='playlist' && ['failed','needs_match'].includes(row.status));
       const active=missing.filter(r=>['queued','working'].includes(r.status));
       const signature = JSON.stringify(items.map(r=>[r.slot,r.track_id,r.status]));
       if (active.length) timer=setTimeout(()=>update(),2200);
@@ -231,6 +232,9 @@ async function copyDetails(pid,position = 0) {
         const batch=button('Find & save '+(total===1?'1 song':'next '+total),()=>update('batch'),'primary');
         batch.prepend(icon('download'));
         commands.append(batch);
+      }
+      if (!active.length && review.length) {
+        commands.append(button('Retry automatic matches',()=>update('retry_matches'),'quiet'));
       }
       if (!active.length && missing.length) commands.append(button('Check library',()=>update('rescan'),'quiet'));
       if (commands.childElementCount) shell.append(commands);

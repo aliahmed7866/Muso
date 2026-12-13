@@ -180,18 +180,18 @@ class Store:
         db.executemany('INSERT OR IGNORE INTO track_sources VALUES (?,?)',
                        [(url, track_id) for url in set(urls) if url])
 
-    def finish_import(self, job, track_id, already_saved=False):
+    def finish_import(self, job, track_id, already_saved=False, reference=None):
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
             track = db.execute('SELECT title FROM tracks WHERE id=?', (track_id,)).fetchone()
             if track is None:
                 raise importer.ImportFailure('The saved track was removed. Retry the import.')
             source = job['url'] if job['provider'] != 'playlist' else None
-            self.remember_sources(db, track_id, source, job['selected_url'])
+            self.remember_sources(db, track_id, source, job['selected_url'], reference)
             playlist_copy.finish(db, job['id'], track_id)
-            db.execute("UPDATE jobs SET status='done', track_id=?, title=?, message=?, updated=? WHERE id=?",
+            db.execute("UPDATE jobs SET status='done', track_id=?, title=?, message=?, selected_url=?, updated=? WHERE id=?",
                        (track_id, track['title'], 'Already in your library' if already_saved else
-                        'Ready to play offline', time.time(), job['id']))
+                        'Ready to play offline', job['selected_url'], time.time(), job['id']))
 
     @staticmethod
     def replacement_target(db, job_id):
@@ -306,6 +306,52 @@ class Store:
                 raise
         return track_id
 
+    def import_matching_recording(self, job, row, folder):
+        reference = playlist_copy.spotify_source(row)
+        with self.db() as db:
+            saved = playlist_copy.library_match(db, row, playlist_copy.library_index(db))
+        if saved:
+            self.finish_import(job, saved, already_saved=True, reference=reference)
+            return
+
+        self.update_job(job['id'], title=(row['title'] + ' · ' + row['artist'])[:300],
+                        message='Finding a matching studio recording…')
+        choices, candidates = playlist_copy.auto_candidates(row)
+
+        def verify(candidate):
+            if not playlist_copy.fits(row, candidate, strict=True):
+                raise importer.ImportFailure('The full recording differed from the Spotify track.')
+
+        for candidate in candidates:
+            url = candidate['url']
+            with self.db() as db:
+                existing = self.saved_source(db, url)
+                track = db.execute('SELECT * FROM tracks WHERE id=?', (existing['id'],)).fetchone() if existing else None
+            if track:
+                if playlist_copy.fits(row, track, strict=True):
+                    job['selected_url'] = url
+                    self.finish_import(job, track['id'], already_saved=True, reference=reference)
+                    return
+                continue
+
+            self.update_job(job['id'], message='Checking the recording and saving audio…')
+            shutil.rmtree(folder, ignore_errors=True)
+            try:
+                path, metadata = importer.download(url, folder, expected=verify)
+                verify(metadata)
+            except importer.ImportFailure:
+                continue
+            result = {}
+            track_id = self.add_track(path, metadata, result=result)
+            job['selected_url'] = url
+            self.finish_import(job, track_id, already_saved=result.get('duplicate', False), reference=reference)
+            return
+
+        message = ('Could not verify or save a matching recording. Choose a source or search again.'
+                   if candidates else 'No studio recording matched closely enough. Choose a source or search again.')
+        self.update_job(job['id'], status='needs_match', candidates=json.dumps(choices),
+                        selected_url=None, message=message)
+
     def process_one(self):
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -316,41 +362,31 @@ class Store:
             db.execute("UPDATE jobs SET status='working',message='Connecting to source…',updated=? WHERE id=?", (time.time(), job['id']))
         folder = self.temp / job['id']
         try:
-            automatic = job['provider'] == 'playlist'
-            if automatic:
-                expected = playlist_copy.auto_pick(self, job)
-                if expected is None:
-                    return True
             with self.db() as db:
                 replacement = self.replacement_target(db, job['id'])
-                options = {} if replacement or automatic else recordings.options(discovery.settings(db))
+                options = {} if replacement else recordings.options(discovery.settings(db))
                 existing = self.saved_source(db, job['selected_url'] or job['url'])
+                slot = db.execute('SELECT * FROM list_slots WHERE job_id=?', (job['id'],)).fetchone()
             if existing and replacement:
                 raise importer.ImportFailure('That version is already saved. Select another release.')
-            if existing:
+            if existing and job['provider'] != 'playlist':
                 self.finish_import(job, existing['id'], already_saved=True)
                 return True
+            if job['provider'] == 'playlist':
+                if not slot:
+                    raise importer.ImportFailure('This playlist is no longer available.')
+                self.import_matching_recording(job, slot, folder)
+                return True
             if job['provider'] == 'spotify' and not job['selected_url']:
-                title = importer.spotify_title(job['url'])
-                self.update_job(job['id'], title=title, message='Finding versions on YouTube…')
-                try:
-                    matches = importer.search(title, **options)
-                    message = 'Choose the right recording, or refine the search.'
-                except importer.ImportFailure:
-                    matches = []
-                    message = 'Automatic search failed. Search again or paste a YouTube match.'
-                self.update_job(job['id'], status='needs_match', candidates=json.dumps(matches), message=message)
+                self.import_matching_recording(job, playlist_copy.read_track(job['url']), folder)
+                return True
+
+            self.update_job(job['id'], message='Checking the recording and saving audio…')
+            shutil.rmtree(folder, ignore_errors=True)
+            path, metadata = importer.download(job['selected_url'] or job['url'], folder, **options)
+            if replacement:
+                self.replace_audio(job, path, metadata)
             else:
-                self.update_job(job['id'], message='Checking the recording and saving audio…')
-                shutil.rmtree(folder, ignore_errors=True)
-                path, metadata = importer.download(job['selected_url'] or job['url'], folder, **options)
-                if automatic and not playlist_copy.fits(expected, metadata, strict=True):
-                    self.update_job(job['id'], status='needs_match', selected_url=None,
-                                    message='The full recording differed from the search result. Choose a version.')
-                    return True
-                if replacement:
-                    self.replace_audio(job, path, metadata)
-                    return True
                 result = {}
                 track_id = self.add_track(path, metadata, result=result)
                 self.finish_import(job, track_id, already_saved=result.get('duplicate', False))
@@ -1067,14 +1103,15 @@ def create_app(data_dir=None):
     def retry(job_id):
         with store.db() as db:
             db.execute('BEGIN IMMEDIATE')
-            job = db.execute("SELECT * FROM jobs WHERE id=? AND status='failed'", (job_id,)).fetchone()
+            job = db.execute("""SELECT * FROM jobs WHERE id=? AND
+                (status='failed' OR (status='needs_match' AND provider IN ('spotify','playlist') AND selected_url IS NULL))""", (job_id,)).fetchone()
             if job and store.replacement_target(db, job_id):
                 abort(409, 'Please start a new replacement from Song options.')
             if job:
                 assert_no_pending(db, job_id, job['selected_url'] or job['url'])
-            result = db.execute("UPDATE jobs SET status='queued',message='',updated=? WHERE id=? AND status='failed'", (time.time(), job_id))
-            if not result.rowcount:
-                abort(409, 'Only failed imports can be retried.')
+            if not job:
+                abort(409, 'This import is no longer waiting for a retry.')
+            db.execute("UPDATE jobs SET status='queued',message='',updated=? WHERE id=?", (time.time(), job_id))
         return jsonify(ok=True)
 
     @app.post('/api/jobs/<job_id>/match')
