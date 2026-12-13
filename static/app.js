@@ -2510,7 +2510,7 @@ function displayResults(results, batch) {
     if (batch.items.length) results.append(node('strong','Studio audio','studio-heading'));
   }
   if (batch.review) results.append(node('p', 'Choose what to import. These go to your library through Imports.', 'muted'));
-  if (batch.selectedVideo && !batch.items.length) results.append(studioMiss());
+  if (batch.selectedVideo && !batch.items.length) results.append(studioMiss(batch.selectedVideo));
   else results.append(!batch.review && !batch.items.length ? searchAlternatives(batch.query,batch.studio) : candidates(batch.items,null,batch.review));
   document.body.classList.add('show-results');
 }
@@ -2564,8 +2564,9 @@ function searchLink(query,label) {
   return link;
 }
 
-function studioMiss() {
-  return node('p','No separate studio release matched. You can still try the selected video or refine your search.','muted');
+function studioMiss(video) {
+  if (video.duration>3600) return node('p','No separate studio release matched. Go back to choose another result.','muted');
+  return node('p','No separate studio release matched. Use Save video audio for the exact soundtrack, or go back to choose another result.','muted');
 }
 
 function videoChoice(result, job) {
@@ -2613,7 +2614,7 @@ function audioSelection(result) {
 function findResultAudio(result,job,list) {
   const {title,artist}=audioSelection(result);
   const caption=title.split('|').map(s=>s.trim()).filter(Boolean).slice(0,2).join(' ');
-  const addArtist=artist && !/\s[-–—·]\s|\|/.test(title) && !searchWords(title).includes(searchWords(artist));
+  const addArtist=artist && !/\s[-–—·]\s|\|/.test(title) && !(' '+searchWords(title)+' ').includes(' '+searchWords(artist)+' ');
   const query=Array.from((caption || title)+(addArtist?' '+artist:'')).slice(0,160).join('');
   if (!job) return discoverQuery(query,true,true,result);
   const panel=node('div',undefined,'studio-results');
@@ -2715,7 +2716,7 @@ async function searchInto(query, results, job, studio = false, selectedVideo = n
       if (!results.isConnected || results.searchRequest !== request) return;
       if (data.status === 'failed') throw new Error(data.error || 'YouTube search failed. Please retry.');
       if (data.status === 'done') {
-        if (job) results.replaceChildren(selectedVideo && !data.results.length ? studioMiss() : candidates(data.results, job));
+        if (job) results.replaceChildren(selectedVideo && !data.results.length ? studioMiss(selectedVideo) : candidates(data.results, job));
         else {
           lastSearch = {query, review, studio, selectedVideo, items: data.results, revision: daily?.revision};
           displayResults(results, lastSearch);
