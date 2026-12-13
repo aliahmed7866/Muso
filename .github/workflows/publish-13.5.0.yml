@@ -1,0 +1,49 @@
+name: Publish verified Muso 13.5.0
+on:
+  push:
+    branches: ['release/publish-13.5.0']
+    paths: ['.github/workflows/publish-13.5.0.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency: muso-release-13.5.0
+jobs:
+  publish:
+    if: github.repository == 'aliahmed7866/Muso' && github.ref == 'refs/heads/release/publish-13.5.0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: publish135
+      - name: Retrieve both tested Android builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/aliahmed7866/Muso/actions/artifacts/16673926865/zip > personal.zip
+          gh api repos/aliahmed7866/Muso/actions/artifacts/16673703101/zip > starter.zip
+          echo '111b007afe958c5f5254ff57ba17487ed7eb1177fa3858642789353a024d141f  personal.zip' | sha256sum -c -
+          echo '49520ae855e0c8d5b25be5ccd1fa7cabad36af190b866c93bec15b296f746a66  starter.zip' | sha256sum -c -
+      - name: Verify signed APK bytes and certificate
+        run: |
+          set -euo pipefail
+          python3 publish135/assemble.py personal personal.zip
+          python3 publish135/assemble.py starter starter.zip
+          cp publish135/SHA256SUMS.txt .
+          sha256sum -c SHA256SUMS.txt
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          for apk in Muso-13.5.0.apk Muso-13.5.0-Personal.apk; do
+            "$signer" verify --print-certs "$apk" | grep -F 'certificate SHA-256 digest: 98c1ebffce289a2a4b3a3b157dd1288a845f2e1d9fa67fb6307388b1ddebf221'
+          done
+      - name: Publish the tested source revision and both editions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create v13.5.0 --repo aliahmed7866/Muso \
+            --target 352df7f2a5784ac274e0519eebfdc1b4d0973906 \
+            --title 'Muso 13.5.0 · Spotify import improvements' \
+            --notes-file publish135/notes.md \
+            Muso-13.5.0.apk Muso-13.5.0-Personal.apk SHA256SUMS.txt
