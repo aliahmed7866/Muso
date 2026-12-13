@@ -2493,7 +2493,7 @@ function clearResults(results) {
 function displayResults(results, batch) {
   const bar = node('div', undefined, 'result-heading');
   if (batch.review || batch.studio) {
-    bar.append(node('strong',batch.review?'Suggested for you':'Studio audio'),
+    bar.append(node('strong',batch.review?'Suggested for you':batch.selectedVideo?'Audio options':'Studio audio'),
       button('Clear results', () => clearResults(results),'quiet'));
   } else {
     const source=searchLink(batch.query,'YouTube');
@@ -2505,7 +2505,10 @@ function displayResults(results, batch) {
   results.replaceChildren(bar);
   const back=returnButton(results);
   if (back) results.prepend(back);
-  if (batch.selectedVideo) results.append(videoChoice(batch.selectedVideo));
+  if (batch.selectedVideo) {
+    results.append(videoChoice(batch.selectedVideo));
+    if (batch.items.length) results.append(node('strong','Studio audio','studio-heading'));
+  }
   if (batch.review) results.append(node('p', 'Choose what to import. These go to your library through Imports.', 'muted'));
   if (batch.selectedVideo && !batch.items.length) results.append(studioMiss());
   else results.append(!batch.review && !batch.items.length ? searchAlternatives(batch.query,batch.studio) : candidates(batch.items,null,batch.review));
@@ -2744,7 +2747,12 @@ function matchDialog(job) {
   }
   const panel=node('div',undefined,'copy-sheet');
   const paste=node('details',undefined,'paste-match');
-  paste.append(node('summary','Use a YouTube link'),form('YouTube recording link', 'Paste a YouTube match', 'Use link', url => importLink(url, job.id)));
+  const linkForm=form('YouTube recording link','Paste a YouTube match','Use link',url=>importLink(url,job.id,'',exact.checked));
+  const exact=node('input');
+  exact.type='checkbox';
+  const choice=node('label',undefined,'exact-video');
+  choice.append(exact,node('span','Keep the video soundtrack, including dialogue or intros'));
+  paste.append(node('summary','Use a YouTube link'),linkForm,choice);
   panel.append(form('Refine search', 'Song and artist', 'Search', q => searchInto(q, results, job.id), query),paste,results);
   if (modal(job.title || 'Choose a recording',panel) && job.status==='needs_match' && !job.candidates.length && query) {
     searchInto(query,results,job.id);

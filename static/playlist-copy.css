@@ -127,3 +127,6 @@
 .paste-match summary {cursor:pointer;font-size:14px;padding-block:10px}
 .studio-results > strong {display:block;margin:10px 0}
 .studio-results .result-back {padding-left:0}
+.studio-heading {display:block;margin:8px 0 12px}
+.paste-match .exact-video {display:flex;align-items:center;gap:10px;color:var(--muted);font-size:13px;line-height:1.4;margin-top:10px}
+.paste-match .exact-video input {width:20px;height:20px;flex:none;accent-color:var(--accent)}
