@@ -267,7 +267,7 @@ def requested_versions(row):
 
 
 def credit_keys(text):
-    return [identity('', part)[1] for part in text.split(', ') if part.strip()]
+    return [identity('', part)[1] for part in recordings.clean(text).split(', ') if part.strip()]
 
 
 def name_for_match(item):

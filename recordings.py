@@ -106,7 +106,7 @@ def recording_identity(title, artist, *, ignore_remaster=False, primary_only=Tru
     def folded(value):
         return ''.join(c for c in unicodedata.normalize('NFKD', value.casefold()) if c.isalnum())
 
-    artist = TOPIC.sub('', artist).strip()
+    artist = TOPIC.sub('', unicodedata.normalize('NFKC',artist)).strip()
     artist = re.sub(r'(?:\s+official|vevo)$', '', artist, flags=re.I).strip()
     performer = folded(artist.split(', ')[0] if primary_only else artist)
     parts = re.split(r'\s+[-–—|·]\s+', title)
@@ -131,7 +131,7 @@ def check_expected(info, expected):
 
 def song_fields(info):
     artist = str(info.get('artist') or info.get('uploader') or info.get('channel') or 'Unknown artist')
-    artist = TOPIC.sub('', artist).strip()
+    artist = TOPIC.sub('', unicodedata.normalize('NFKC',artist)).strip()
     title = str(info.get('track') or info.get('title') or 'Untitled')
     title = re.sub(r'\s*[\[(]?(?:official (?:music )?(?:video|audio)|audio oficial|lyrics?|music video|'
                    r'official visuali[sz]er)[\])]?\s*$', '', title, flags=re.I).rstrip(' -|')

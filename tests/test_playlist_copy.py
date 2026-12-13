@@ -305,6 +305,7 @@ class MatchingRegression(unittest.TestCase):
             ('Night - Live','Nova','Night (Live)','Nova'),
             ('Night - North Remix','Nova','Night (North Remix)','Nova'),
             ('Night','Nova, Star','Night','Other, Nova, Star'),
+            ('Night','Nova, Star','Night','Other， Nova， Star'),
         ]:
             with self.subTest(title=title):
                 self.assertTrue(copies.fits(copies.song(title,artist,180),
