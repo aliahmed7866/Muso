@@ -130,6 +130,8 @@ class Store:
                                      ('bitrate', 'INTEGER NOT NULL DEFAULT 0')]:
                 if name not in columns:
                     db.execute(f'ALTER TABLE tracks ADD COLUMN {name} {definition}')
+            if 'video_url' not in {r['name'] for r in db.execute('PRAGMA table_info(jobs)')}:
+                db.execute('ALTER TABLE jobs ADD COLUMN video_url TEXT')
             for column in ('url', 'selected_url'):
                 db.execute(f"""
                     INSERT OR IGNORE INTO track_sources(url,track_id)
@@ -322,6 +324,7 @@ class Store:
             if not playlist_copy.fits(row, candidate, strict=True):
                 raise importer.ImportFailure('The full recording differed from the Spotify track.')
 
+        last_error = None
         for candidate in candidates:
             url = candidate['url']
             with self.db() as db:
@@ -339,7 +342,8 @@ class Store:
             try:
                 path, metadata = importer.download(url, folder, expected=verify)
                 verify(metadata)
-            except importer.ImportFailure:
+            except importer.ImportFailure as exc:
+                last_error = exc
                 continue
             result = {}
             track_id = self.add_track(path, metadata, result=result)
@@ -349,6 +353,8 @@ class Store:
 
         message = ('Could not verify or save a matching recording. Choose a source or search again.'
                    if candidates else 'No studio recording matched closely enough. Choose a source or search again.')
+        if last_error:
+            message = str(last_error)[:500] + ' Try another recording.'
         self.update_job(job['id'], status='needs_match', candidates=json.dumps(choices),
                         selected_url=None, message=message)
 
@@ -383,7 +389,10 @@ class Store:
 
             self.update_job(job['id'], message='Checking the recording and saving audio…')
             shutil.rmtree(folder, ignore_errors=True)
-            path, metadata = importer.download(job['selected_url'] or job['url'], folder, **options)
+            source = job['selected_url'] or job['url']
+            if not replacement and job['video_url'] and job['video_url'] == source:
+                options = dict(video_url=source)
+            path, metadata = importer.download(source, folder, **options)
             if replacement:
                 self.replace_audio(job, path, metadata)
             else:
@@ -1062,6 +1071,9 @@ def create_app(data_dir=None):
         provider, url = importer.normalize_link(text_field(data, 'url', 2000))
         title = text_field(data, 'title') if data.get('title') else ''
         replace_id = text_field(data, 'replace_id') if 'replace_id' in data else None
+        video = data.get('video_audio') is True
+        if video and (provider != 'youtube' or replace_id):
+            abort(400, 'Video audio requires a selected YouTube video.')
         with store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             track = store.saved_source(db, url)
@@ -1088,8 +1100,8 @@ def create_app(data_dir=None):
                     abort(409, 'This recording is already being imported.')
                 return jsonify(id=existing['id'], message='This import is already queued or in progress'), 200
             job_id = uuid.uuid4().hex
-            db.execute('INSERT INTO jobs (id,url,provider,status,title,created,updated) VALUES (?,?,?,?,?,?,?)',
-                       (job_id, url, provider, 'queued', title, time.time(), time.time()))
+            db.execute('INSERT INTO jobs (id,url,provider,status,title,created,updated,video_url) VALUES (?,?,?,?,?,?,?,?)',
+                       (job_id, url, provider, 'queued', title, time.time(), time.time(), url if video else None))
             if replace_id:
                 db.execute('INSERT INTO replacements VALUES (?,?,?)', (job_id, replace_id, original['filename']))
         return jsonify(id=job_id), 202
@@ -1142,8 +1154,8 @@ def create_app(data_dir=None):
                     UPDATE jobs SET selected_url=?,status='done',track_id=?,title=?,message=?,updated=? WHERE id=?
                 """, (url, existing['id'], existing['title'], 'Already in your library', time.time(), job_id))
                 return jsonify(ok=True, track_id=existing['id'], message='Already in your library')
-            db.execute("UPDATE jobs SET selected_url=?,status='queued',message='',updated=? WHERE id=?",
-                       (url, time.time(), job_id))
+            db.execute("UPDATE jobs SET selected_url=?,video_url=?,status='queued',message='',updated=? WHERE id=?",
+                       (url, url if data.get('video_audio') is True else None, time.time(), job_id))
         return jsonify(ok=True)
 
     @app.delete('/api/jobs/<job_id>')
@@ -1165,7 +1177,7 @@ def create_app(data_dir=None):
             else:
                 with store.db() as db:
                     options = {} if strict else recordings.options(discovery.settings(db))
-                entries = importer.search(query, mode='studio' if strict else 'youtube', **options)
+                entries = importer.studio_search(query) if strict else importer.search(query, mode='youtube', **options)
             result = dict(status='done', results=entries)
         except importer.ImportFailure as exc:
             result = dict(status='failed', error=str(exc)[:700])
@@ -1225,7 +1237,7 @@ def create_app(data_dir=None):
         try:
             with store.db() as db:
                 options = {} if strict else recordings.options(discovery.settings(db))
-            return jsonify(results=importer.search(query, mode='studio' if strict else 'youtube', **options))
+            return jsonify(results=importer.studio_search(query) if strict else importer.search(query, mode='youtube', **options))
         finally:
             search_lock.release()
 

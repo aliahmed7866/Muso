@@ -80,7 +80,12 @@ def read_public(value):
                 with redirect:
                     if redirect.code not in (301, 302, 303, 307, 308):
                         raise importer.ImportFailure(INVALID)
-                    url = public_url(redirect.headers.get('Location'), short=False)
+                    destination = redirect.headers.get('Location') or ''
+                    if re.fullmatch(
+                            r'https://(?:www\.)?open\.spotify\.com/(?:intl-[\w-]+/)?track/' + ID + r'/?(?:[?#]\S*)?',
+                            destination, re.ASCII):
+                        return dict(track=importer.normalize_link(destination)[1])
+                    url = public_url(destination, short=False)
         key = url.rsplit('/', 1)[1]
         req = urllib.request.Request('https://open.spotify.com/embed/playlist/' + key,
                                      headers={'User-Agent':'Muso/13.0', 'Accept':'text/html'})
@@ -203,7 +208,7 @@ def read_track(url):
         raise importer.ImportFailure('Use a Spotify song link.')
     ident = canonical.rsplit('/', 1)[-1]
     request = urllib.request.Request('https://open.spotify.com/embed/track/' + ident,
-                                     headers={'User-Agent': 'Muso/13.2', 'Accept': 'text/html'})
+                                     headers={'User-Agent': 'Muso/13.3', 'Accept': 'text/html'})
     try:
         opener = urllib.request.build_opener(NoRedirect)
         with opener.open(request, timeout=10) as response:
@@ -364,7 +369,7 @@ def drop_pending(db, pid, deleting=False):
 def auto_candidates(row):
     artist = row['artist'].split(', ')[0][:70]
     query = (artist + ' ' + row['title'])[:160]
-    choices = importer.search(query, mode='studio')
+    choices = importer.studio_search(query, lambda hit: fits(row, hit, strict=True))
     candidates = [item for item in choices if fits(row, item, strict=True)]
     if row['duration']:
         candidates.sort(key=lambda item: (
@@ -387,6 +392,8 @@ def register(app, store, body, text_field):
     def preview():
         data = body()
         info = pasted(text_field(data,'text',200000)) if 'text' in data else read_public(text_field(data,'url',4000))
+        if 'track' in info:
+            return jsonify(info)
         with store.db() as db:
             match_library(db, info['items'])
             existing = db.execute('SELECT playlist_id FROM list_copies WHERE source=?',(info['source'],)).fetchone()
@@ -500,16 +507,16 @@ def register(app, store, body, text_field):
                 if not attach(db,row,existing['id']):
                     abort(409,'That recording is already used for another song.')
                 return jsonify(track_id=existing['id'])
-            return jsonify(id=enqueue(db,row,url)), 202
+            return jsonify(id=enqueue(db,row,url,video=data.get('video_audio') is True)), 202
 
 
-def enqueue(db, row, url=None):
+def enqueue(db, row, url=None, *, video=False):
     job = uuid.uuid4().hex
     # The job is linked to one pending slot. It never contains a Spotify stream.
     stamp = time.time()
-    db.execute("""INSERT INTO jobs(id,url,provider,status,title,created,updated)
-                  VALUES (?,?,?,'queued',?,?,?)""",
+    db.execute("""INSERT INTO jobs(id,url,provider,status,title,created,updated,video_url)
+                  VALUES (?,?,?,'queued',?,?,?,?)""",
                (job,url or 'muso-copy-' + job,'youtube' if url else 'playlist',
-                (row['title'] + ' · ' + row['artist'])[:300],stamp,stamp))
+                (row['title'] + ' · ' + row['artist'])[:300],stamp,stamp,url if video else None))
     db.execute('UPDATE list_slots SET job_id=? WHERE playlist_id=? AND slot=?',
                (job,row['playlist_id'],row['slot']))

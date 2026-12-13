@@ -54,7 +54,7 @@ def _failure_message(exc, search=False):
     return 'The source could not be imported on Android. Retry, or try another recording.'
 
 
-def download(url, folder, *, versions=(), expected=None):
+def download(url, folder, *, versions=(), expected=None, video_url=None):
     from yt_dlp import YoutubeDL
     from yt_dlp.utils import match_filter_func
     provider, canonical = normalize_link(url)
@@ -71,7 +71,7 @@ def download(url, folder, *, versions=(), expected=None):
         if reason or incomplete:
             return reason
         try:
-            check_recording(info, provider, versions)
+            check_recording(info, provider, versions, video_url=video_url)
             recordings.check_expected(info, expected)
         except ImportFailure as exc:
             rejection = exc
@@ -91,7 +91,7 @@ def download(url, folder, *, versions=(), expected=None):
             raise ImportFailure('This source did not offer a separate audio stream to Muso. '
                                 'Search for another official audio version.')
         # Check the final metadata too, before reducing a video title to its track tag.
-        check_recording(info, provider, versions)
+        check_recording(info, provider, versions, video_url=video_url)
         ext = str(info.get('ext', ''))
         if ext not in {'mp3','m4a','opus','ogg','flac','wav','webm','aac'}:
             raise ImportFailure('This source returned an audio container that Android cannot play. '

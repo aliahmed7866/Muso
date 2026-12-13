@@ -22,7 +22,15 @@ class RecordingRejected(ImportFailure):
                          'Choose a release or official audio recording instead.')
 
 
-def check_recording(info, provider, versions=()):
+def check_recording(info, provider, versions=(), *, video_url=None):
+    if video_url:
+        # Explicit one-video selection only. Never relax automatic imports.
+        if (provider != 'youtube' or video_url != 'https://www.youtube.com/watch?v=' + str(info.get('id'))
+                or info.get('is_live') or info.get('was_live')
+                or info.get('live_status') in ('is_live', 'is_upcoming', 'post_live', 'was_live')
+                or type(info.get('duration')) not in (int, float) or not 0 < info['duration'] <= 3600):
+            raise ImportFailure('Choose a single available YouTube video up to one hour long. Live streams are excluded.')
+        return 'Selected video'
     kind = recordings.classify(info, versions, provider=provider)
     if not kind:
         raise RecordingRejected(info)
@@ -55,6 +63,8 @@ def normalize_link(text):
     if host in ('open.spotify.com', 'www.open.spotify.com'):
         parts = path.split('/')
         if parts[0].startswith('intl-'):
+            parts = parts[1:]
+        if parts[:1] == ['embed']:
             parts = parts[1:]
         if len(parts) != 2 or parts[0] != 'track' or not re.fullmatch(r'[A-Za-z0-9]{22}', parts[1]):
             raise ImportFailure("Use a Spotify track here. For a public playlist, choose Copy playlist in Add music.")
@@ -92,6 +102,98 @@ def search(query, *, versions=(), mode="automatic"):
     return recordings.search_results(entries, query, versions, mode)
 
 
+def _song_details(renderer):
+    """Keep artist and duration from a YouTube Music Songs row before flattening."""
+    columns = [col['musicResponsiveListItemFlexColumnRenderer']['text']['runs']
+               for col in renderer['flexColumns']]
+    watch = columns[0][0]['navigationEndpoint']['watchEndpoint']
+    config = watch['watchEndpointMusicSupportedConfigs']['watchEndpointMusicConfig']
+    if config.get('musicVideoType') != 'MUSIC_VIDEO_TYPE_ATV':
+        return None
+    fields = ''.join(run['text'] for run in columns[1]).split(' • ')
+    if len(fields) < 2 or not fields[0].strip() or not re.fullmatch(r'\d{1,2}:[0-5]\d', fields[-1]):
+        return None
+    minutes, seconds = map(int, fields[-1].split(':'))
+    # Keep a duo's own name intact while aligning separate artist credits
+    # with the comma-separated artist tag used by full YouTube metadata.
+    artists = []
+    for run in columns[1]:
+        if '•' in run['text']:
+            break
+        if run['text'].strip() not in ('', ',', '&'):
+            artists.append(run['text'].strip())
+    return watch['videoId'], ', '.join(artists)[:250], minutes * 60 + seconds
+
+
+def music_search(query):
+    """Only list art tracks for checking. Full metadata must still pass download preflight."""
+    from yt_dlp import YoutubeDL
+    from yt_dlp.extractor.youtube import YoutubeMusicSearchURLIE
+
+    class Songs(YoutubeMusicSearchURLIE):
+        # The pinned extractor normally discards these columns. Keep this
+        # override local to this single request, never patch the global class.
+        def _music_reponsive_list_entry(self, renderer):
+            item = super()._music_reponsive_list_entry(renderer)
+            try:
+                details = _song_details(renderer)
+                if details and details[0] == item['id']:
+                    item.update(artist=details[1], duration=details[2])
+            except (IndexError, KeyError, TypeError, AttributeError, ValueError):
+                pass
+            return item
+
+    url = 'https://music.youtube.com/search?' + urllib.parse.urlencode({
+        'q': query[:160], 'sp': Songs._SECTIONS['songs']})
+    opts = dict(extract_flat=True, playlistend=12, quiet=True, no_warnings=True, cachedir=False,
+                socket_timeout=10, retries=1, extractor_retries=1)
+    with YoutubeDL(opts, auto_init=False) as client:
+        client.add_info_extractor(Songs(client))
+        data = client.extract_info(url, download=False)
+    rows = []
+    for hit in recordings.youtube_results(data.get('entries') or []):
+        if (hit['youtube_type'] == 'Video' and hit['artist'] and 0 < hit['duration'] <= 3600
+                and not recordings.excluded(hit['title'])):
+            hit.update(kind='YouTube Music · Check audio', importable=True, needs_check=True)
+            rows.append(hit)
+    return rows
+
+
+def studio_search(query, matches=None):
+    """When normal studio results miss the song, try the Songs catalogue once."""
+    def words(text):
+        return set(re.findall(r'\w+', text.casefold())) - {'official', 'audio', 'lyrics', 'lyrical', 'video', 'topic'}
+
+    wanted = words(query)
+
+    def score(item):
+        return len(wanted & words(item['title'] + ' ' + item['artist']))
+
+    failure = None
+    try:
+        rows = search(query, mode='studio')
+    except ImportFailure as exc:
+        failure, rows = exc, []
+    if any(matches(item) if matches else score(item) == len(wanted) for item in rows):
+        return sorted(rows, key=score, reverse=True)
+    try:
+        extra = music_search(query)
+    except Exception as exc:
+        # A secondary catalogue outage must never hide usable YouTube results.
+        if rows:
+            return rows
+        raise failure or ImportFailure('YouTube Music search failed. Try again or choose a video.') from exc
+    if not extra and failure:
+        raise failure
+    seen = {item['url'] for item in rows}
+    for item in extra:
+        hits = score(item)
+        if item['url'] not in seen and (hits >= max(1, (len(wanted) + 1) // 2) or (matches and matches(item))):
+            rows.append(item)
+            seen.add(item['url'])
+    return sorted(rows, key=score, reverse=True)
+
+
 def spotify_title(url):
     endpoint = 'https://open.spotify.com/oembed?' + urllib.parse.urlencode({'url': url})
     request = urllib.request.Request(endpoint, headers={'User-Agent': 'Muso/1.0'})
@@ -103,7 +205,7 @@ def spotify_title(url):
         raise ImportFailure("Spotify could not identify this song. Search by song and artist in Discover instead.") from exc
 
 
-def download(url, folder, *, versions=(), expected=None):
+def download(url, folder, *, versions=(), expected=None, video_url=None):
     provider, canonical = normalize_link(url)
     if provider == 'spotify':
         raise ImportFailure("Choose a YouTube match first.")
@@ -117,7 +219,7 @@ def download(url, folder, *, versions=(), expected=None):
                 raise ValueError
         except ValueError as exc:
             raise ImportFailure('Could not check this recording. Try a different release.') from exc
-        check_recording(info, provider, versions)
+        check_recording(info, provider, versions, video_url=video_url)
         recordings.check_expected(info, expected)
     raw = ytdlp([
         '--no-playlist', '--max-filesize', '500M', '--match-filter', '!is_live & duration <= 3600',
@@ -128,7 +230,7 @@ def download(url, folder, *, versions=(), expected=None):
     if not records:
         raise ImportFailure("No downloadable audio. Live streams and items over one hour are excluded.")
     info = records[-1]
-    check_recording(info, provider, versions)
+    check_recording(info, provider, versions, video_url=video_url)
     files = [p for p in folder.glob('source.*') if p.suffix.lower() == '.' + str(info.get('ext', '')).lower()]
     if len(files) != 1 or not files[0].stat().st_size:
         raise ImportFailure("The source did not produce a playable audio file.")

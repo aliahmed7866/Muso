@@ -101,6 +101,12 @@ function copyPlaylist(value = '', start = false) {
     try {
       const data = await api('playlist-copies/preview','POST',asText ? {text:raw}:{url:raw});
       if (!present() || revision !== sequence) return;
+      if (data.track) {
+        const saveTrack=button('Find & save song',()=>importLink(data.track),'primary');
+        shell.replaceChildren(node('strong','This Spotify link opens a song.'),saveTrack,
+          button('Back',()=>editor(false),'quiet'));
+        return;
+      }
       const items = data.items;
       const count = items.filter(r=>r.track_id).length;
       const summary = copyLabel(data.name, items.length + (items.length===1 ? ' song' : ' songs') +
@@ -286,7 +292,7 @@ function chooseCopySong(pid,row,position) {
       if (panel.isConnected && dialog.open) {busy=false;await back();}
     } finally {busy=false;panel.inert=false;}
   }
-  const job={choose:result=>save({action:'pick',url:result.url})};
+  const job={query,choose:(result,video=false)=>save({action:'pick',url:result.url,...(video?{video_audio:true}:{})})};
   const search=form('Find recording','Song or artist','Search', q=>searchInto(q,results,job),query);
   const local=button('Choose from library',()=>{
     const input=node('input');input.type='search';input.placeholder='Find a saved song';input.setAttribute('aria-label',input.placeholder);
