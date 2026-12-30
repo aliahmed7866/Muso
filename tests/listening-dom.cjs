@@ -81,9 +81,11 @@ async function until(predicate) {
       ['Your favourites', ['Amber', 'Coral']], ['First listen', ['Blue', 'Dawn']],
       ['Rediscover', ['Amber']], ['Fresh arrivals', ['Blue', 'Dawn']]
     ]) {
+      await click(mix === 'Your favourites' ? 'Your mixes' : 'Switch mix');
       await click(mix);
       assert.deepEqual(titles(), expected);
     }
+    await click('Switch mix');
     await click('All songs');
     await click('Select songs');
     select('Amber'); select('Blue');

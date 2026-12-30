@@ -56,7 +56,14 @@
 </footer>
 <audio id="audio" preload="metadata"></audio>
 <audio id="audio-next" preload="none"></audio>
-<dialog id="dialog" aria-labelledby="dialog-title"><div class="dialog-head"><h2 id="dialog-title"></h2><button id="close" aria-label="Close" data-icon="close" class="icon-only"></button></div><div id="dialog-body"></div></dialog>
+<dialog id="dialog" aria-labelledby="dialog-title">
+  <div class="dialog-head">
+    <button id="player-back" aria-label="Back to Now Playing" data-icon="arrow" class="icon-only" hidden></button>
+    <h2 id="dialog-title"></h2>
+    <button id="close" aria-label="Close" data-icon="close" class="icon-only"></button>
+  </div>
+  <div id="dialog-body"></div>
+</dialog>
 <div id="toast" role="status" hidden></div>
 </body>
 </html>

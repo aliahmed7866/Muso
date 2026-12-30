@@ -37,6 +37,10 @@ async function until(predicate) { for (let i=0;i<250;i++) { if(await predicate()
     await until(()=>d.querySelectorAll('.track').length===150);
     assert.ok(d.querySelector('.results-count').textContent.includes('12004 songs'));
     await click('Show 150 more songs');assert.equal(d.querySelectorAll('.track').length,300);
+    search('beyonce cafe');
+    assert.deepEqual([...d.querySelectorAll('.song mark')].map(m=>m.textContent),['Beyoncé','Café']);
+    search('');
+    assert.equal(d.querySelectorAll('.track').length,300,'Clearing a search preserves the loaded pages');
     await click('Select songs');await click('Select matching');
     assert.equal(d.querySelector('.selection-bar strong').textContent,'12004 selected');
     await click('Queue selected');assert.equal(state.ids.length,0);

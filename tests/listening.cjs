@@ -45,9 +45,11 @@ const {chromium} = require('playwright');
       ['Your favourites', ['Amber', 'Coral']], ['First listen', ['Blue', 'Dawn']],
       ['Rediscover', ['Amber']], ['Fresh arrivals', ['Blue', 'Dawn']]
     ]) {
+      await button(mix === 'Your favourites' ? 'Your mixes' : 'Switch mix').click();
       await button(mix).click();
       assert.deepEqual(await titles(), expected);
     }
+    await button('Switch mix').click();
     await button('All songs').click();
     await button('Select songs').click();
     await page.getByRole('checkbox', {name: 'Select Amber', exact: true}).check();

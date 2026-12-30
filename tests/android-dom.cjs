@@ -151,6 +151,15 @@ async function until(predicate) {
     assert.equal(d.getElementById('np-title').textContent,d.getElementById('now-title').textContent);
     assert.equal(d.querySelector('#np-cover img').getAttribute('src'),artPath());
     assert.equal(d.querySelector('#now-cover img'),initialArt,'Reopening and pausing must reuse the current sleeve');
+    for (const tool of ['np-up-next','np-sleep','np-options','np-sound']) {
+      d.getElementById(tool).click();
+      await until(()=>!d.getElementById('player-back').hidden);
+      back();
+      assert.equal(d.getElementById('dialog-title').textContent,'Now Playing');
+      assert.equal(d.activeElement.id,tool);
+    }
+    assert.deepEqual(state.ids,playingQueue);
+    assert.equal(state.playing,true);
     const beforeNext = calls.length;
     d.getElementById('np-next').click();await until(()=>state.current!==playing);
     // A regular state poll may arrive in the same interval as the Next reply.

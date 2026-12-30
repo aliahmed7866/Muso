@@ -88,6 +88,19 @@ const path = require('node:path');
       }),true,'Sticky search is not covered');
     }
     await page.setViewportSize({width:390,height:844}); await page.evaluate(()=>scrollTo(0,0));
+    const controlPositions=()=>page.locator('.collection-actions [aria-label]').evaluateAll(controls=>
+      controls.map(el=>[el.getAttribute('aria-label'), Math.round(el.getBoundingClientRect().x)]));
+    const initialControls=await controlPositions();
+    await page.evaluate(()=>scrollTo(0,1270));
+    await page.getByRole('searchbox').fill('beyonce scale');
+    assert.equal(await page.evaluate(()=>scrollY),0,'A search from deep in the list shows the first match');
+    assert.deepEqual(await page.locator('.song mark').allTextContents(),['Beyoncé','Scale']);
+    assert.deepEqual(await controlPositions(),initialControls,'Search keeps all playback controls in place');
+    await button('Clear search').click();
+    assert.ok(Math.abs(await page.evaluate(()=>scrollY)-1270)<=1,'Clear returns to the original scroll position');
+    await page.evaluate(()=>scrollTo(0,0));
+    await page.getByRole('searchbox').fill('???');
+    assert.equal(await page.locator('.track').count(),0,'Punctuation alone must not match every song');
     await page.getByRole('searchbox').fill('No matching recording');
     let lookups=0;
     await page.route('**/api/search/tasks',route=>{
@@ -115,6 +128,22 @@ const path = require('node:path');
     assert.deepEqual(await page.getByRole('searchbox').evaluate(el=>[el===document.activeElement,el.value,el.selectionStart,el.selectionEnd]),[true,'Amber',1,3]);
     await button('Clear search').click(); await button('Play all').click();
     await page.waitForFunction(()=>!audio.paused);
+    const currentRow=page.locator('.song[aria-current="true"]');
+    const session=()=>page.evaluate(()=>[current,...queue]);
+    const initialQueue=await session();
+    await currentRow.click(); await page.waitForFunction(()=>audio.paused);
+    assert.match(await currentRow.getAttribute('aria-label'),/^Resume /);
+    await currentRow.click(); await page.waitForFunction(()=>!audio.paused);
+    assert.deepEqual(await session(),initialQueue,'Pause and resume preserve the whole queue');
+    await page.locator('#now').click();
+    await page.locator('#np-sound').click();
+    await page.locator('.sound-panel').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('#np-sound:focus').waitFor();
+    await page.locator('#np-up-next').click();
+    await button('Back to Now Playing').click();
+    assert.ok(await page.locator('#np-up-next:focus').isVisible());
+    await button('Close').click();
     for(const [width,height] of [[320,568],[390,640],[390,844]]) {
       await page.setViewportSize({width,height}); await page.locator('#now').click();
       const play=await page.locator('#np-play').boundingBox();
